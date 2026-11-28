@@ -5,7 +5,7 @@ import type { ResearchResult, SearchMode, WorkflowMode } from "@/lib/engine/type
 
 const CACHE_PREFIX = "resagent_cache_";
 const HISTORY_KEY = "resagent_history";
-const MAX_CACHE_AGE_MS = 30 * 60 * 1000; // 30 minutes
+const MAX_CACHE_AGE_MS = 30 * 60 * 1000;
 const MAX_HISTORY = 50;
 
 interface CacheEntry {
@@ -23,9 +23,15 @@ export interface HistoryEntry {
   mode: SearchMode;
   timestamp: number;
   model: string;
+  cacheKey: string;
 }
 
-function hashKey(query: string, workflowMode: WorkflowMode, mode: SearchMode, model: string): string {
+function hashKey(
+  query: string,
+  workflowMode: WorkflowMode,
+  mode: SearchMode,
+  model: string
+): string {
   const raw = `${query.trim().toLowerCase()}|${workflowMode}|${mode}|${model}`;
   let hash = 0;
   for (let i = 0; i < raw.length; i++) {
@@ -36,7 +42,12 @@ function hashKey(query: string, workflowMode: WorkflowMode, mode: SearchMode, mo
 
 export function useResearchCache() {
   const getCached = useCallback(
-    (query: string, workflowMode: WorkflowMode, mode: SearchMode, model: string): ResearchResult | null => {
+    (
+      query: string,
+      workflowMode: WorkflowMode,
+      mode: SearchMode,
+      model: string
+    ): ResearchResult | null => {
       try {
         const key = hashKey(query, workflowMode, mode, model);
         const raw = localStorage.getItem(key);
@@ -55,8 +66,29 @@ export function useResearchCache() {
     []
   );
 
+  const getCachedByKey = useCallback((key: string): ResearchResult | null => {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) return null;
+      const entry: CacheEntry = JSON.parse(raw);
+      if (Date.now() - entry.timestamp > MAX_CACHE_AGE_MS) {
+        localStorage.removeItem(key);
+        return null;
+      }
+      return entry.result;
+    } catch {
+      return null;
+    }
+  }, []);
+
   const setCached = useCallback(
-    (query: string, workflowMode: WorkflowMode, mode: SearchMode, model: string, result: ResearchResult) => {
+    (
+      query: string,
+      workflowMode: WorkflowMode,
+      mode: SearchMode,
+      model: string,
+      result: ResearchResult
+    ) => {
       try {
         const key = hashKey(query, workflowMode, mode, model);
         const entry: CacheEntry = {
@@ -67,9 +99,9 @@ export function useResearchCache() {
           mode,
         };
         localStorage.setItem(key, JSON.stringify(entry));
-        addToHistory(query, workflowMode, mode, result.metadata.model);
+        addToHistory(query, workflowMode, mode, model, key);
       } catch {
-        // localStorage full — silently fail
+        // ignore storage quota error
       }
     },
     []
@@ -99,7 +131,6 @@ export function useResearchCache() {
   const clearHistory = useCallback(() => {
     try {
       localStorage.removeItem(HISTORY_KEY);
-      // Also clear all cached results
       const keysToRemove: string[] = [];
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
@@ -111,10 +142,23 @@ export function useResearchCache() {
     }
   }, []);
 
-  return { getCached, setCached, getHistory, deleteHistoryItem, clearHistory };
+  return {
+    getCached,
+    getCachedByKey,
+    setCached,
+    getHistory,
+    deleteHistoryItem,
+    clearHistory,
+  };
 }
 
-function addToHistory(query: string, workflowMode: WorkflowMode, mode: SearchMode, model: string) {
+function addToHistory(
+  query: string,
+  workflowMode: WorkflowMode,
+  mode: SearchMode,
+  model: string,
+  cacheKey: string
+) {
   try {
     const raw = localStorage.getItem(HISTORY_KEY);
     const history: HistoryEntry[] = raw ? JSON.parse(raw) : [];
@@ -126,9 +170,9 @@ function addToHistory(query: string, workflowMode: WorkflowMode, mode: SearchMod
       mode,
       timestamp: Date.now(),
       model,
+      cacheKey,
     };
 
-    // Dedup: remove existing entry with same query
     const filtered = history.filter(
       (h) => h.query.toLowerCase() !== entry.query.toLowerCase()
     );
