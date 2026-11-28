@@ -1,181 +1,125 @@
 "use client";
 
-import { useRef, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { ChevronDown, Brain } from "lucide-react";
-import type { ThinkingStep, AgentName } from "@/lib/engine/types";
-
-// ── Agent Labels (reuse from agent-status-panel) ──────────────
-
-const AGENT_LABELS: Record<AgentName, { icon: string; label: string }> = {
-  "web-search-agent": { icon: "🌐", label: "Web Search" },
-  "query-intelligence-agent": { icon: "🧠", label: "Query Intel" },
-  "analysis-agent": { icon: "📊", label: "Analysis" },
-  "coding-agent": { icon: "💻", label: "Coding" },
-  "summary-agent": { icon: "⚡", label: "Summary" },
-  "fact-check-agent": { icon: "🔍", label: "Fact Check" },
-  "report-agent": { icon: "🧾", label: "Report" },
-};
-
-// ── Types ─────────────────────────────────────────────────────
+import { ChevronRight, Check, Loader2, Minus, AlertCircle } from "lucide-react";
+import type { AgentStepEvent, AgentStepStatus } from "@/lib/engine/types";
+import { cn } from "@/lib/utils";
 
 interface ThinkingPanelProps {
-  steps: ThinkingStep[];
+  steps: AgentStepEvent[];
   isExpanded: boolean;
   onToggle: () => void;
   isActive: boolean;
+  durationMs?: number;
 }
 
-// ── Single Step ───────────────────────────────────────────────
-
-function ThinkingStepRow({
-  step,
-  isLatest,
-}: {
-  step: ThinkingStep;
-  isLatest: boolean;
-}) {
-  const agentInfo = step.agent ? AGENT_LABELS[step.agent] : null;
-
-  return (
-    <motion.div
-      initial={{ opacity: 0, x: -8 }}
-      animate={{ opacity: 1, x: 0 }}
-      transition={{ duration: 0.2 }}
-      className="flex items-start gap-2.5 py-1.5"
-    >
-      {/* Dot indicator */}
-      <div className="mt-1.5 shrink-0">
-        {isLatest ? (
-          <div className="thinking-dot-active" />
-        ) : (
-          <div className="h-1.5 w-1.5 rounded-full bg-primary/40" />
-        )}
-      </div>
-
-      {/* Content */}
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-1.5 flex-wrap">
-          {agentInfo && (
-            <span className="inline-flex items-center gap-1 rounded bg-accent/60 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground shrink-0">
-              <span className="text-[10px]">{agentInfo.icon}</span>
-              {agentInfo.label}
-            </span>
-          )}
-          <span
-            className={`text-[12px] leading-relaxed ${
-              isLatest ? "text-foreground" : "text-muted-foreground"
-            }`}
-          >
-            {step.text}
-          </span>
-        </div>
-      </div>
-    </motion.div>
-  );
+function StepStatusIcon({ status }: { status: AgentStepStatus }) {
+  if (status === "running") {
+    return <Loader2 className="h-3.5 w-3.5 animate-spin text-foreground" />;
+  }
+  if (status === "done") {
+    return <Check className="h-3.5 w-3.5 text-foreground/80" />;
+  }
+  if (status === "error") {
+    return <AlertCircle className="h-3.5 w-3.5 text-destructive" />;
+  }
+  if (status === "skipped") {
+    return <Minus className="h-3.5 w-3.5 text-muted-foreground/60" />;
+  }
+  return <div className="h-1.5 w-1.5 rounded-full bg-muted-foreground/40" />;
 }
-
-// ── Panel ─────────────────────────────────────────────────────
 
 export function ThinkingPanel({
   steps,
   isExpanded,
   onToggle,
   isActive,
+  durationMs,
 }: ThinkingPanelProps) {
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const isNearBottomRef = useRef(true);
-
-  // Track scroll position
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    const handleScroll = () => {
-      isNearBottomRef.current =
-        el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-    };
-    el.addEventListener("scroll", handleScroll, { passive: true });
-    return () => el.removeEventListener("scroll", handleScroll);
-  }, []);
-
-  // Auto-scroll on new steps
-  useEffect(() => {
-    if (isNearBottomRef.current && scrollRef.current) {
-      scrollRef.current.scrollTo({
-        top: scrollRef.current.scrollHeight,
-        behavior: "smooth",
-      });
-    }
-  }, [steps.length]);
-
   if (steps.length === 0) return null;
 
+  const runningStep = steps.find((s) => s.status === "running");
+  const totalSeconds =
+    durationMs && durationMs > 0
+      ? (durationMs / 1000).toFixed(1)
+      : (
+          steps.reduce((acc, s) => acc + (s.durationMs ?? 0), 0) / 1000
+        ).toFixed(1);
+
+  const summaryLabel = isActive
+    ? runningStep
+      ? `${runningStep.title}...`
+      : "Thinking..."
+    : `Completed ${steps.filter((s) => s.status === "done").length} steps in ${totalSeconds}s`;
+
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 4 }}
-      animate={{ opacity: 1, y: 0 }}
-      className="mt-3"
-    >
-      {/* Toggle Button */}
+    <div className="mb-3">
       <button
+        type="button"
         onClick={onToggle}
-        className="group flex w-full items-center gap-2 rounded-xl px-3.5 py-2.5 text-left transition-all hover:bg-accent/50 bg-accent/30"
+        aria-expanded={isExpanded}
+        className="inline-flex items-center gap-2 rounded-lg px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
       >
-        <Brain className="h-3.5 w-3.5 text-primary shrink-0" />
-        <span className="text-[11px] font-bold uppercase tracking-[0.08em] text-muted-foreground">
-          AI Thinking
-        </span>
-
-        {/* Step count badge */}
-        <span className="rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-mono font-bold text-primary">
-          {steps.length}
-        </span>
-
-        {/* Active pulse */}
         {isActive && (
-          <motion.div
-            className="h-1.5 w-1.5 rounded-full bg-primary"
-            animate={{ opacity: [0.3, 1, 0.3] }}
-            transition={{ repeat: Infinity, duration: 1.2 }}
-          />
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-foreground/80" />
         )}
-
-        <div className="flex-1" />
-
-        {/* Chevron */}
-        <motion.div
-          animate={{ rotate: isExpanded ? 180 : 0 }}
-          transition={{ duration: 0.2 }}
-        >
-          <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
-        </motion.div>
+        <span>{summaryLabel}</span>
+        <ChevronRight
+          className={cn(
+            "h-3.5 w-3.5 transition-transform duration-150",
+            isExpanded && "rotate-90"
+          )}
+        />
       </button>
 
-      {/* Collapsible Content */}
-      <AnimatePresence>
+      <AnimatePresence initial={false}>
         {isExpanded && (
           <motion.div
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: "auto", opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.25, ease: "easeInOut" }}
+            transition={{ duration: 0.18, ease: "easeOut" }}
             className="overflow-hidden"
           >
-            <div
-              ref={scrollRef}
-              className="thinking-log mt-1.5 max-h-[220px] overflow-y-auto rounded-xl bg-accent/20 px-3.5 py-2"
-            >
-              {steps.map((step, i) => (
-                <ThinkingStepRow
+            <div className="mt-2 rounded-xl border border-border bg-[#1a1a1a] px-3.5 py-2.5 space-y-2">
+              {steps.map((step, index) => (
+                <div
                   key={step.id}
-                  step={step}
-                  isLatest={isActive && i === steps.length - 1}
-                />
+                  className="flex items-start justify-between gap-3 text-xs"
+                >
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <div className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center">
+                      <StepStatusIcon status={step.status} />
+                    </div>
+                    <div className="min-w-0">
+                      <p
+                        className={cn(
+                          "font-medium leading-tight",
+                          step.status === "skipped"
+                            ? "text-muted-foreground/70"
+                            : "text-foreground"
+                        )}
+                      >
+                        {index + 1}. {step.title}
+                      </p>
+                      {step.detail && (
+                        <p className="mt-0.5 text-[11px] text-muted-foreground break-words">
+                          {step.detail}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  {step.durationMs !== undefined && step.durationMs > 0 && (
+                    <span className="shrink-0 font-mono text-[10px] text-muted-foreground/70">
+                      {(step.durationMs / 1000).toFixed(1)}s
+                    </span>
+                  )}
+                </div>
               ))}
             </div>
           </motion.div>
         )}
       </AnimatePresence>
-    </motion.div>
+    </div>
   );
 }

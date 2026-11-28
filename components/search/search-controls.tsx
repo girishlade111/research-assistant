@@ -1,17 +1,17 @@
 "use client";
 
 import {
-  Compass,
-  FlaskConical,
-  Settings2,
-  MessageSquare,
   ChevronDown,
+  Globe,
+  ListChecks,
+  MessageSquare,
+  Paperclip,
+  Search,
+  Check,
+  Loader2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { ModelSelector } from "./model-selector";
-import { AgentSettingsModal } from "@/components/agents/agent-settings-modal";
-import { useState } from "react";
-import type { AgentName, WorkflowMode } from "@/lib/engine/types";
+import type { WorkflowMode } from "@/lib/engine/types";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -22,52 +22,105 @@ import {
 interface SearchControlsProps {
   workflowMode: WorkflowMode;
   onWorkflowModeChange: (mode: WorkflowMode) => void;
-  selectedModel: string;
-  onModelChange: (model: string) => void;
-  disabledAgents: AgentName[];
-  onToggleAgent: (agent: AgentName) => void;
-  onSetDisabledAgents: (agents: AgentName[]) => void;
+  webSearchEnabled: boolean;
+  onToggleWebSearch: () => void;
+  onAttachClick: () => void;
+  isLoading: boolean;
+  isParsing: boolean;
 }
 
 const workflowModes: {
   value: WorkflowMode;
   label: string;
-  icon: typeof Compass;
+  description: string;
+  icon: typeof MessageSquare;
 }[] = [
-    { value: "chat", label: "Chat", icon: MessageSquare },
-    { value: "planning", label: "Plan", icon: Compass },
-    { value: "research", label: "Research", icon: FlaskConical },
-  ];
+  {
+    value: "chat",
+    label: "Chat",
+    description: "Fast conversational answers",
+    icon: MessageSquare,
+  },
+  {
+    value: "research",
+    label: "Research",
+    description: "Step-by-step analysis and citations",
+    icon: Search,
+  },
+  {
+    value: "planning",
+    label: "Plan",
+    description: "Outline scope before researching",
+    icon: ListChecks,
+  },
+];
 
 export function SearchControls({
   workflowMode,
   onWorkflowModeChange,
-  selectedModel,
-  onModelChange,
-  disabledAgents,
-  onToggleAgent,
-  onSetDisabledAgents,
+  webSearchEnabled,
+  onToggleWebSearch,
+  onAttachClick,
+  isLoading,
+  isParsing,
 }: SearchControlsProps) {
-  const [settingsOpen, setSettingsOpen] = useState(false);
-
-  const activeMode = workflowModes.find((m) => m.value === workflowMode) || workflowModes[0];
+  const activeMode =
+    workflowModes.find((m) => m.value === workflowMode) ?? workflowModes[0];
   const ActiveIcon = activeMode.icon;
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5 px-1">
+    <div className="flex flex-wrap items-center gap-1.5">
+      {/* Attach File */}
+      <button
+        type="button"
+        onClick={onAttachClick}
+        disabled={isLoading || isParsing}
+        title="Attach files"
+        aria-label="Attach files"
+        className="inline-flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-white/[0.08] hover:text-foreground disabled:opacity-40"
+      >
+        {isParsing ? (
+          <Loader2 className="h-4 w-4 animate-spin" />
+        ) : (
+          <Paperclip className="h-4 w-4" />
+        )}
+      </button>
+
+      {/* Web Search Toggle */}
+      <button
+        type="button"
+        onClick={onToggleWebSearch}
+        disabled={isLoading}
+        aria-pressed={webSearchEnabled}
+        title="Toggle web search"
+        className={cn(
+          "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors",
+          webSearchEnabled
+            ? "border-white/20 bg-white/12 text-foreground"
+            : "border-transparent text-muted-foreground hover:bg-white/[0.08] hover:text-foreground"
+        )}
+      >
+        <Globe className="h-3.5 w-3.5" />
+        <span>Search</span>
+      </button>
+
       {/* Workflow Mode Dropdown */}
       <DropdownMenu>
         <DropdownMenuTrigger
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-lg bg-accent/60 border border-border/40 px-2.5 py-1 text-[11px] font-semibold transition-all outline-none",
-              "text-muted-foreground hover:text-foreground hover:bg-accent hover:border-border/60"
-            )}
+          disabled={isLoading}
+          className={cn(
+            "inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors outline-none",
+            "text-muted-foreground hover:bg-white/[0.08] hover:text-foreground"
+          )}
         >
-            <ActiveIcon className="h-3.5 w-3.5" />
-            <span>{activeMode.label}</span>
-            <ChevronDown className="h-3 w-3 opacity-50" />
+          <ActiveIcon className="h-3.5 w-3.5" />
+          <span>{activeMode.label}</span>
+          <ChevronDown className="h-3 w-3 opacity-60" />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-40">
+        <DropdownMenuContent
+          align="start"
+          className="w-56 rounded-2xl border border-border bg-popover p-1.5 shadow-xl"
+        >
           {workflowModes.map((m) => {
             const Icon = m.icon;
             const isActive = workflowMode === m.value;
@@ -76,41 +129,25 @@ export function SearchControls({
                 key={m.value}
                 onClick={() => onWorkflowModeChange(m.value)}
                 className={cn(
-                  "gap-2 cursor-pointer",
-                  isActive && "bg-accent text-accent-foreground font-medium"
+                  "flex items-center justify-between gap-2 rounded-xl px-3 py-2 cursor-pointer",
+                  isActive && "bg-accent"
                 )}
               >
-                <Icon className="h-4 w-4" />
-                {m.label}
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Icon className="h-4 w-4 text-muted-foreground shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-foreground">{m.label}</p>
+                    <p className="text-[11px] text-muted-foreground truncate">
+                      {m.description}
+                    </p>
+                  </div>
+                </div>
+                {isActive && <Check className="h-3.5 w-3.5 text-foreground shrink-0" />}
               </DropdownMenuItem>
             );
           })}
         </DropdownMenuContent>
       </DropdownMenu>
-
-      {/* Model selector */}
-      <ModelSelector selected={selectedModel} onSelect={onModelChange} />
-
-      {/* Settings button */}
-      <button
-        onClick={() => setSettingsOpen(true)}
-        className={cn(
-          "inline-flex items-center gap-1 rounded-lg bg-accent/60 border border-border/40 px-2 py-1 text-[11px] font-medium transition-all",
-          "text-muted-foreground hover:text-foreground hover:bg-accent hover:border-border/60"
-        )}
-        title="Configure agents"
-      >
-        <Settings2 className="h-3 w-3" />
-        <span className="hidden sm:inline">Agents</span>
-      </button>
-
-      <AgentSettingsModal
-        open={settingsOpen}
-        onOpenChange={setSettingsOpen}
-        disabledAgents={disabledAgents}
-        onToggleAgent={onToggleAgent}
-        onSetDisabledAgents={onSetDisabledAgents}
-      />
     </div>
   );
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, Zap, Brain, Code, Scale, Check, Cpu, Globe } from "lucide-react";
+import { ChevronDown, Check } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -10,38 +10,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { MODEL_REGISTRY } from "@/lib/engine/config";
+import { ALL_MODELS, MODEL_REGISTRY } from "@/lib/engine/config";
 import { cn } from "@/lib/utils";
-
-const getTypeIcon = (type: string) => {
-  switch (type) {
-    case "fast":
-      return <Zap className="h-3 w-3" />;
-    case "reasoning":
-      return <Brain className="h-3 w-3" />;
-    case "coding":
-      return <Code className="h-3 w-3" />;
-    case "balanced":
-      return <Scale className="h-3 w-3" />;
-    default:
-      return null;
-  }
-};
-
-const getTypeColor = (type: string) => {
-  switch (type) {
-    case "fast":
-      return "text-primary bg-primary/10 border-primary/20";
-    case "reasoning":
-      return "text-secondary bg-secondary/10 border-secondary/20";
-    case "coding":
-      return "text-foreground bg-accent border-border/50";
-    case "balanced":
-      return "text-primary bg-primary/10 border-primary/20";
-    default:
-      return "text-muted-foreground bg-accent border-border/50";
-  }
-};
 
 interface ModelSelectorProps {
   selected: string;
@@ -49,66 +19,74 @@ interface ModelSelectorProps {
 }
 
 export function ModelSelector({ selected, onSelect }: ModelSelectorProps) {
-  const allModels = [...MODEL_REGISTRY.nvidia, ...MODEL_REGISTRY.openrouter];
-  const selectedModel = allModels.find((m) => m.id === selected);
+  const selectedModel = ALL_MODELS.find((m) => m.id === selected);
+  const label = selected === "auto" ? "ResAgent Auto" : selectedModel?.displayName ?? "ResAgent Auto";
 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
         className={cn(
-          "inline-flex items-center gap-1 rounded-lg bg-accent/60 border border-border/40 px-2 py-1 text-[11px] font-medium transition-all",
-          "text-muted-foreground hover:text-foreground hover:bg-accent hover:border-border/60"
+          "inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-sm font-semibold text-foreground transition-colors outline-none",
+          "hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
         )}
       >
-        <Cpu className="h-3 w-3" />
-        <span className="hidden sm:inline">{selectedModel?.displayName ?? "Auto"}</span>
-        <span className="sm:hidden">{selectedModel?.displayName.split(" ")[0] ?? "Auto"}</span>
-        <ChevronDown className="h-2.5 w-2.5 opacity-60" />
+        <span className="truncate max-w-[180px] sm:max-w-none">{label}</span>
+        <ChevronDown className="h-4 w-4 text-muted-foreground" />
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="start"
-        className="w-72 border-border bg-card/95 backdrop-blur-2xl"
+        className="w-72 border border-border bg-popover p-1.5 shadow-xl rounded-2xl"
       >
+        <DropdownMenuItem
+          onClick={() => onSelect("auto")}
+          className={cn(
+            "flex items-center justify-between rounded-xl px-3 py-2 cursor-pointer",
+            selected === "auto" && "bg-accent"
+          )}
+        >
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-foreground">ResAgent Auto</p>
+            <p className="text-[11px] text-muted-foreground">
+              Picks best model per task with fallback
+            </p>
+          </div>
+          {selected === "auto" && <Check className="h-4 w-4 text-foreground shrink-0" />}
+        </DropdownMenuItem>
+
+        <DropdownMenuSeparator className="my-1.5" />
+
         <DropdownMenuGroup>
-          <DropdownMenuLabel className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-            <Cpu className="h-3 w-3" />
-            NVIDIA
+          <DropdownMenuLabel className="px-3 py-1 text-[11px] font-medium text-muted-foreground">
+            NVIDIA NIM
           </DropdownMenuLabel>
           {MODEL_REGISTRY.nvidia.map((model) => (
             <DropdownMenuItem
               key={model.id}
               onClick={() => onSelect(model.id)}
               className={cn(
-                "flex items-center justify-between cursor-pointer rounded-md my-px py-1.5",
-                selected === model.id && "bg-primary/10 border border-primary/20"
+                "flex items-center justify-between rounded-xl px-3 py-2 cursor-pointer",
+                selected === model.id && "bg-accent"
               )}
             >
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-medium truncate">{model.displayName}</p>
-                <div className="flex items-center gap-1.5 mt-px">
-                  <span
-                    className={cn(
-                      "inline-flex items-center gap-1 rounded px-1 py-px text-[10px] font-bold uppercase border",
-                      getTypeColor(model.type)
-                    )}
-                  >
-                    {getTypeIcon(model.type)}
-                    {model.type}
-                  </span>
-                </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-foreground truncate">
+                  {model.displayName}
+                </p>
+                <p className="text-[11px] text-muted-foreground capitalize">
+                  {model.type}
+                </p>
               </div>
               {selected === model.id && (
-                <Check className="h-3.5 w-3.5 text-primary ml-2 shrink-0" />
+                <Check className="h-4 w-4 text-foreground ml-2 shrink-0" />
               )}
             </DropdownMenuItem>
           ))}
         </DropdownMenuGroup>
 
-        <DropdownMenuSeparator />
+        <DropdownMenuSeparator className="my-1.5" />
 
         <DropdownMenuGroup>
-          <DropdownMenuLabel className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-            <Globe className="h-3 w-3" />
+          <DropdownMenuLabel className="px-3 py-1 text-[11px] font-medium text-muted-foreground">
             OpenRouter
           </DropdownMenuLabel>
           {MODEL_REGISTRY.openrouter.map((model) => (
@@ -116,26 +94,20 @@ export function ModelSelector({ selected, onSelect }: ModelSelectorProps) {
               key={model.id}
               onClick={() => onSelect(model.id)}
               className={cn(
-                "flex items-center justify-between cursor-pointer rounded-md my-px py-1.5",
-                selected === model.id && "bg-primary/10 border border-primary/20"
+                "flex items-center justify-between rounded-xl px-3 py-2 cursor-pointer",
+                selected === model.id && "bg-accent"
               )}
             >
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-medium truncate">{model.displayName}</p>
-                <div className="flex items-center gap-1.5 mt-px">
-                  <span
-                    className={cn(
-                      "inline-flex items-center gap-1 rounded px-1 py-px text-[10px] font-bold uppercase border",
-                      getTypeColor(model.type)
-                    )}
-                  >
-                    {getTypeIcon(model.type)}
-                    {model.type}
-                  </span>
-                </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-foreground truncate">
+                  {model.displayName}
+                </p>
+                <p className="text-[11px] text-muted-foreground capitalize">
+                  {model.type}
+                </p>
               </div>
               {selected === model.id && (
-                <Check className="h-3.5 w-3.5 text-primary ml-2 shrink-0" />
+                <Check className="h-4 w-4 text-foreground ml-2 shrink-0" />
               )}
             </DropdownMenuItem>
           ))}

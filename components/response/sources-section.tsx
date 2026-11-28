@@ -1,10 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { ChevronDown, BookOpen } from "lucide-react";
-import { motion, AnimatePresence } from "framer-motion";
+import { ChevronDown, Globe } from "lucide-react";
 import { SourceCard, type Source } from "./source-card";
 import { SourceModal } from "./source-modal";
+import { cn } from "@/lib/utils";
 
 interface SourcesSectionProps {
   sources: Source[];
@@ -20,48 +20,36 @@ export function SourcesSection({ sources }: SourcesSectionProps) {
   return (
     <div className="mt-4">
       <button
+        type="button"
         onClick={() => setIsOpen(!isOpen)}
-        className="flex w-full items-center gap-2 rounded-xl border border-border/40 bg-accent/40 px-4 py-3 transition-all hover:bg-accent/70 hover:border-border/60"
+        aria-expanded={isOpen}
+        className="inline-flex items-center gap-2 rounded-full border border-border bg-[#2a2a2a] px-3.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-[#333333]"
       >
-        <BookOpen className="h-4 w-4 text-primary" />
-        <span className="text-sm font-medium text-foreground">Sources</span>
-        <span className="ml-1 rounded-md bg-primary/10 border border-primary/15 px-1.5 py-0.5 text-[11px] font-bold text-primary">
-          {sources.length}
-        </span>
-        <motion.span
-          animate={{ rotate: isOpen ? 180 : 0 }}
-          transition={{ duration: 0.2 }}
-          className="ml-auto"
-        >
-          <ChevronDown className="h-4 w-4 text-muted-foreground" />
-        </motion.span>
+        <Globe className="h-3.5 w-3.5 text-muted-foreground" />
+        <span>Sources ({sources.length})</span>
+        <ChevronDown
+          className={cn(
+            "h-3.5 w-3.5 text-muted-foreground transition-transform duration-150",
+            isOpen && "rotate-180"
+          )}
+        />
       </button>
 
-      <AnimatePresence>
-        {isOpen && (
-          <motion.div
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: "auto", opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.25, ease: "easeInOut" }}
-            className="overflow-hidden"
-          >
-            <div className="mt-2 space-y-1.5">
-              {sources.map((source, i) => (
-                <SourceCard
-                  key={source.id}
-                  source={source}
-                  index={i}
-                  onClick={() => {
-                    setSelectedSource(source);
-                    setModalOpen(true);
-                  }}
-                />
-              ))}
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {isOpen && (
+        <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2">
+          {sources.map((source, i) => (
+            <SourceCard
+              key={`${source.id}-${i}`}
+              source={source}
+              index={i}
+              onClick={() => {
+                setSelectedSource(source);
+                setModalOpen(true);
+              }}
+            />
+          ))}
+        </div>
+      )}
 
       <SourceModal
         source={selectedSource}

@@ -3,10 +3,11 @@
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { ExternalLink } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import type { Source } from "./source-card";
 
 interface SourceModalProps {
@@ -18,32 +19,34 @@ interface SourceModalProps {
 export function SourceModal({ source, open, onOpenChange }: SourceModalProps) {
   if (!source) return null;
 
+  const isExternal = source.url.startsWith("http");
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="border-border bg-card/95 backdrop-blur-2xl sm:max-w-lg">
+      <DialogContent className="border border-border bg-popover sm:max-w-lg rounded-2xl">
         <DialogHeader>
-          <DialogTitle className="text-lg leading-snug text-foreground">
+          <DialogTitle className="text-base font-semibold leading-snug text-foreground">
             {source.title}
           </DialogTitle>
+          <DialogDescription className="text-xs font-mono text-muted-foreground">
+            {source.domain || "Source"}
+          </DialogDescription>
         </DialogHeader>
         <div className="space-y-4">
-          <p className="text-sm leading-[1.75] text-muted-foreground">
-            {source.snippet}
+          <p className="text-sm leading-relaxed text-muted-foreground">
+            {source.snippet || "No excerpt available."}
           </p>
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <span className="rounded-md bg-accent border border-border/50 px-2 py-0.5 font-mono text-[11px]">
-              {source.domain}
-            </span>
-          </div>
-          <a
-            href={source.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground transition-all hover:bg-primary/85 hover:glow-sm"
-          >
-            Visit Source
-            <ExternalLink className="h-3.5 w-3.5" />
-          </a>
+          {isExternal && (
+            <a
+              href={source.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-xs font-semibold text-[#171717] transition-opacity hover:opacity-90"
+            >
+              <span>Visit source</span>
+              <ArrowUpRight className="h-3.5 w-3.5" />
+            </a>
+          )}
         </div>
       </DialogContent>
     </Dialog>

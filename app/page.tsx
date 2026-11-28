@@ -1,75 +1,41 @@
 "use client";
 
 import { useState, useCallback, useRef, useEffect, memo } from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import { FileText, User } from "lucide-react";
+import { Check, Copy, FileText, RotateCcw, SquarePen } from "lucide-react";
 import { Sidebar, MobileMenuButton } from "@/components/layout/sidebar";
+import { BrandMark } from "@/components/brand-mark";
+import { ModelSelector } from "@/components/search/model-selector";
 import { SearchInput } from "@/components/search/search-input";
-import { SearchControls } from "@/components/search/search-controls";
 import { ResponseArea, renderContent } from "@/components/response/response-area";
 import { SourcesSection } from "@/components/response/sources-section";
 import { ExportButtons } from "@/components/export/export-buttons";
-import { AgentStatusPanel } from "@/components/agents/agent-status-panel";
 import { ThinkingPanel } from "@/components/agents/thinking-panel";
 import { useMobile } from "@/hooks/use-mobile";
 import { useResearchCache, type HistoryEntry } from "@/hooks/use-cache";
 import { toResponseSections, toExportMarkdown } from "@/lib/engine/response-normalizer";
-import type { Source } from "@/components/response/source-card";
 import type {
+  AgentStepEvent,
+  ChatMessage,
+  LLMMessage,
   ResearchApiResponse,
   ResearchResult,
-  ResponseSection,
-  AgentName,
-  AgentState,
-  AgentStatusEvent,
-  LLMMessage,
-  ChatMessage,
-  WorkflowMode,
   SearchMode,
-  ThinkingStep,
+  WorkflowMode,
 } from "@/lib/engine/types";
-import { ParsedFile } from "@/lib/engine/file-parser";
-
-// ── Agent name list ────────────────────────────────────────────
-
-const ALL_AGENTS: AgentName[] = [
-  "web-search-agent",
-  "query-intelligence-agent",
-  "analysis-agent",
-  "summary-agent",
-  "fact-check-agent",
-  "coding-agent",
-  "report-agent",
-];
-
-// ── Route decision event ───────────────────────────────────────
-
-interface RouteDecision {
-  complexity: "simple" | "research";
-  reason: string;
-}
-
-interface WorkflowModeEvent {
-  mode: WorkflowMode;
-  autoSwitched?: boolean;
-  reason?: string;
-  confidence?: number;
-}
+import type { ParsedFile } from "@/lib/engine/file-parser";
 
 // ── SSE Stream Reader ──────────────────────────────────────────
 
 async function readStream(
   response: Response,
   callbacks: {
-    onStatus: (phase: string, message: string) => void;
+    onStatus: (message: string) => void;
+    onStep: (step: AgentStepEvent) => void;
     onToken: (text: string) => void;
     onResult: (result: ResearchResult) => void;
     onError: (message: string) => void;
     onDone: () => void;
-    onAgentStatus: (event: AgentStatusEvent) => void;
-    onRouteDecision: (decision: RouteDecision) => void;
-    onWorkflowMode: (event: WorkflowModeEvent) => void;
-    onThinking: (step: ThinkingStep) => void;
+    onWorkflowMode: (event: { mode: WorkflowMode; autoSwitched?: boolean; reason?: string }) => void;
   }
 ) {
   const reader = response.body?.getReader();
@@ -77,6 +43,7 @@ async function readStream(
 
   const decoder = new TextDecoder();
   let buffer = "";
+  let currentEvent = "";
 
   try {
     while (true) {
@@ -87,61 +54,45 @@ async function readStream(
       const lines = buffer.split("\n");
       buffer = lines.pop() ?? "";
 
-      let currentEvent = "";
-      for (const line of lines) {
-        if (line.startsWith("event: ")) {
-          currentEvent = line.slice(7).trim();
-        } else if (line.startsWith("data: ")) {
-          const data = line.slice(6);
+      for (const rawLine of lines) {
+        const line = rawLine.trimEnd();
+        if (!line) {
+          currentEvent = "";
+          continue;
+        }
+        if (line.startsWith("event:")) {
+          currentEvent = line.slice(6).trim();
+        } else if (line.startsWith("data:")) {
+          const data = line.slice(5).trim();
+          if (!data) continue;
           try {
             const parsed = JSON.parse(data);
-            if (currentEvent) {
-              switch (currentEvent) {
-                case "status":
-                  callbacks.onStatus(parsed.phase, parsed.message ?? parsed.status);
-                  break;
-                case "token":
-                  callbacks.onToken(parsed.text);
-                  break;
-                case "result":
-                  callbacks.onResult(parsed as ResearchResult);
-                  break;
-                case "error":
-                  callbacks.onError(parsed.message);
-                  break;
-                case "done":
-                  callbacks.onDone();
-                  break;
-                case "agent_status":
-                  callbacks.onAgentStatus(parsed as AgentStatusEvent);
-                  break;
-                case "route_decision":
-                  callbacks.onRouteDecision(parsed as RouteDecision);
-                  break;
-                case "workflow_mode":
-                  callbacks.onWorkflowMode(parsed as WorkflowModeEvent);
-                  break;
-                case "thinking":
-                  callbacks.onThinking(parsed as ThinkingStep);
-                  break;
-              }
-            } else {
-              // Fallback — old format with no `event:` prefix.
-              // Route by the data.type field instead.
-              if (parsed.type === "result" || parsed.data) {
-                callbacks.onResult((parsed.data ?? parsed) as ResearchResult);
-              } else if (parsed.type === "error") {
+            switch (currentEvent) {
+              case "status":
+                callbacks.onStatus(parsed.message ?? "");
+                break;
+              case "step":
+                callbacks.onStep(parsed as AgentStepEvent);
+                break;
+              case "token":
+                callbacks.onToken(parsed.text ?? "");
+                break;
+              case "result":
+                callbacks.onResult(parsed as ResearchResult);
+                break;
+              case "error":
                 callbacks.onError(parsed.message ?? "Unknown error");
-              } else if (parsed.type === "warning") {
-                callbacks.onStatus(parsed.phase ?? 1, parsed.message ?? parsed.status ?? "");
-              } else if (parsed.phase !== undefined) {
-                callbacks.onStatus(parsed.phase, parsed.status ?? parsed.message ?? "");
-              }
+                break;
+              case "workflow_mode":
+                callbacks.onWorkflowMode(parsed);
+                break;
+              case "done":
+                callbacks.onDone();
+                break;
             }
           } catch {
             // skip malformed JSON
           }
-          currentEvent = "";
         }
       }
     }
@@ -152,15 +103,9 @@ async function readStream(
 
 // ── Helpers ───────────────────────────────────────────────────
 
-let _msgCounter = 0;
+let msgCounter = 0;
 function generateId(): string {
-  return `${Date.now().toString(36)}-${(++_msgCounter).toString(36)}`;
-}
-
-function initialAgentStates(): Partial<Record<AgentName, AgentState>> {
-  return Object.fromEntries(
-    ALL_AGENTS.map((n) => [n, { status: "pending" as const }])
-  ) as Partial<Record<AgentName, AgentState>>;
+  return `${Date.now().toString(36)}-${(++msgCounter).toString(36)}`;
 }
 
 function createAssistantMessage(overrides?: Partial<ChatMessage>): ChatMessage {
@@ -172,306 +117,295 @@ function createAssistantMessage(overrides?: Partial<ChatMessage>): ChatMessage {
     sources: [],
     fullResult: null,
     streamingText: "",
-    routeComplexity: null,
-    agentStatuses: initialAgentStates(),
-    showAgentPanel: false,
-    statusMessage: "Analyzing your query...",
+    steps: [],
+    showSteps: false,
+    statusMessage: "Thinking...",
     isStreaming: false,
     isLoading: true,
     error: null,
-    thinkingSteps: [],
-    showThinking: true,
     ...overrides,
   };
 }
 
 function toConversationHistory(messages: ChatMessage[]): LLMMessage[] {
   return messages
-    .filter(m => m.role === "user" || (m.role === "assistant" && m.fullResult))
-    .map(m => {
+    .filter((m) => m.role === "user" || (m.role === "assistant" && m.fullResult))
+    .map((m) => {
       if (m.role === "user") {
         return { role: "user" as const, content: m.query ?? "" };
       }
       const result = m.fullResult!;
-      return { role: "assistant" as const, content: `${result.overview}\n\n${result.details || ""}` };
+      return {
+        role: "assistant" as const,
+        content: [result.overview, result.details].filter(Boolean).join("\n\n"),
+      };
     });
 }
 
-// ── Routing badge ──────────────────────────────────────────────
+// ── Chat Message Row ───────────────────────────────────────────
 
-function RoutingBadge({ complexity }: { complexity: "simple" | "research" | null }) {
-  if (!complexity) return null;
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: -4 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0 }}
-      className="mb-3 flex items-center gap-2"
-    >
-      {complexity === "simple" ? (
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-3 py-1.5 text-[11px] font-bold tracking-wide text-primary uppercase">
-          <span className="h-1.5 w-1.5 rounded-full bg-primary" />
-          Direct Response
-        </span>
-      ) : (
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-3 py-1.5 text-[11px] font-bold tracking-wide text-primary uppercase">
-          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-primary" />
-          Multi-Agent Research
-        </span>
-      )}
-    </motion.div>
-  );
-}
+const ChatMessageBubble = memo(
+  function ChatMessageBubble({
+    message,
+    canRegenerate,
+    onExport,
+    onToggleSteps,
+    onRegenerate,
+  }: {
+    message: ChatMessage;
+    canRegenerate: boolean;
+    onExport: (result: ResearchResult, format: "md" | "pdf" | "txt") => void;
+    onToggleSteps: (id: string) => void;
+    onRegenerate: () => void;
+  }) {
+    const [copied, setCopied] = useState(false);
 
-// ── Chat Message Bubble ────────────────────────────────────────
-
-const ChatMessageBubble = memo(function ChatMessageBubble({
-  message,
-  onExport,
-  onToggleThinking,
-}: {
-  message: ChatMessage;
-  onExport: (result: ResearchResult, format: "md" | "pdf" | "txt") => void;
-  onToggleThinking: (id: string) => void;
-}) {
-  // ── User message ──────────────────────────────────────────
-  if (message.role === "user") {
-    return (
-      <motion.div
-        initial={{ opacity: 0, y: 8 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="mt-6 md:mt-8 flex justify-end"
-      >
-        <div className="flex items-start gap-2 md:gap-3 max-w-[92%] md:max-w-[85%]">
-          <div className="glass-card rounded-2xl px-4 py-2.5 md:px-5 md:py-3 border-shine">
-            <p className="text-foreground text-[15px] whitespace-pre-wrap">{message.query}</p>
+    if (message.role === "user") {
+      return (
+        <div className="mt-6 flex justify-end">
+          <div className="max-w-[85%] sm:max-w-[75%] rounded-3xl bg-[#2f2f2f] px-5 py-3 text-[15px] leading-relaxed text-foreground">
+            <p className="whitespace-pre-wrap break-words">{message.query}</p>
             {message.files && message.files.length > 0 && (
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {message.files.map((f, i) => (
-                  <span key={i} className="inline-flex items-center gap-1 rounded-md bg-accent/80 border border-border/50 px-2 py-0.5 text-[11px] text-muted-foreground">
-                    <FileText className="h-3 w-3" />
+                  <span
+                    key={`${f.fileName}-${i}`}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-[#212121] px-2.5 py-1 text-xs text-muted-foreground"
+                  >
+                    <FileText className="h-3.5 w-3.5" />
                     {f.fileName}
                   </span>
                 ))}
               </div>
             )}
           </div>
-          <div className="flex-shrink-0 mt-1 h-7 w-7 rounded-full bg-primary/15 border border-primary/20 flex items-center justify-center">
-            <User className="h-3.5 w-3.5 text-primary" />
-          </div>
         </div>
-      </motion.div>
-    );
-  }
+      );
+    }
 
-  // ── Assistant message ─────────────────────────────────────
-  const isSimpleChat = message.routeComplexity === "simple";
-  const showMetadata = message.fullResult && !message.isStreaming && !message.error && message.routeComplexity === "research";
-  const isFinalized = !message.isLoading && !message.isStreaming;
+    const isFinalized = !message.isLoading && !message.isStreaming;
+    const rawCopyText =
+      message.fullResult?.overview ??
+      message.streamingText ??
+      "";
 
-  return (
-    <motion.div
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      className="mt-4 md:mt-6"
-    >
-      <div className="flex items-start gap-3">
-        <div className="flex-shrink-0 mt-1 h-7 w-7 flex items-center justify-center overflow-hidden">
-          <img src="/logo.svg" alt="ResAgent" className="h-7 w-7 object-contain" />
+    const handleCopyResponse = () => {
+      if (!rawCopyText) return;
+      navigator.clipboard
+        .writeText(rawCopyText)
+        .then(() => {
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1800);
+        })
+        .catch(() => {});
+    };
+
+    return (
+      <div className="mt-6 flex items-start gap-3.5">
+        <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-border bg-[#171717]">
+          <BrandMark className="h-4 w-4 text-foreground" />
         </div>
-        <div className="flex-1 min-w-0">
-          {/* Routing badge */}
-          <AnimatePresence>
-            {message.routeComplexity && (
-              <div className="mt-1">
-                <RoutingBadge complexity={message.routeComplexity} />
-              </div>
-            )}
-          </AnimatePresence>
 
-          {/* Agent Status Panel */}
-          <AnimatePresence>
-            {message.showAgentPanel && (message.isLoading || message.isStreaming) && (
-              <motion.div
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                className="mt-3 glass-card rounded-2xl p-5 border-shine"
-              >
-                <AgentStatusPanel agents={message.agentStatuses} />
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          {/* AI Thinking Panel */}
-          {message.thinkingSteps.length > 0 && (
+        <div className="min-w-0 flex-1">
+          {/* Step-by-step Thinking Panel */}
+          {message.steps.length > 0 && (
             <ThinkingPanel
-              steps={message.thinkingSteps}
-              isExpanded={message.showThinking}
-              onToggle={() => onToggleThinking(message.id)}
+              steps={message.steps}
+              isExpanded={message.showSteps}
+              onToggle={() => onToggleSteps(message.id)}
               isActive={message.isLoading || message.isStreaming}
+              durationMs={message.fullResult?.metadata.durationMs}
             />
           )}
 
-          {/* Status message */}
-          {message.statusMessage && !message.showAgentPanel && (
-            <motion.div
-              key={message.statusMessage}
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              className="mt-2 flex items-center gap-2 text-sm text-muted-foreground"
-            >
-              <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-primary" />
-              {message.statusMessage}
-            </motion.div>
-          )}
-
-          {/* Streaming raw text */}
-          {message.streamingText && message.sections.length === 0 && (
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              className={`mt-3 rounded-2xl p-6 border-shine ${isSimpleChat ? "glass" : "glass-strong"}`}
-            >
-              <div className="whitespace-pre-wrap leading-[1.75] text-foreground">
-                {renderContent(message.streamingText)}
-                <span className="ml-0.5 inline-block h-4 w-[2px] animate-pulse bg-primary rounded-full" />
+          {/* Initial status before steps arrive */}
+          {message.statusMessage &&
+            message.steps.length === 0 &&
+            !message.streamingText &&
+            message.sections.length === 0 && (
+              <div className="flex items-center gap-2 py-1 text-sm text-muted-foreground">
+                <span className="h-2 w-2 rounded-full bg-foreground/70 animate-pulse" />
+                <span>{message.statusMessage}</span>
               </div>
-            </motion.div>
+            )}
+
+          {/* Live Streaming Output */}
+          {message.streamingText && message.sections.length === 0 && (
+            <div className="markdown-content text-[15px] leading-[1.7] text-foreground">
+              {renderContent(message.streamingText)}
+              {message.isStreaming && (
+                <span className="ml-0.5 inline-block h-4 w-0.5 animate-pulse bg-foreground align-middle" />
+              )}
+            </div>
           )}
 
           {/* Error */}
           {message.error && (
-            <motion.div
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="mt-3 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
-            >
+            <div className="mt-2 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
               {message.error}
-            </motion.div>
+            </div>
           )}
 
-          {/* Simple chat: render overview as plain text */}
-          {isSimpleChat && message.fullResult && !message.streamingText && (
-            <motion.div
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="glass mt-3 rounded-2xl p-6 border-shine"
-            >
-              <div className="whitespace-pre-wrap leading-[1.75] text-foreground">
-                {renderContent(message.fullResult.overview)}
-              </div>
-              <div className="mt-4 flex items-center gap-2 text-[11px] text-muted-foreground border-t border-border/50 pt-3">
-                <span className="rounded-md bg-accent px-2 py-0.5 font-mono text-foreground">
-                  {message.fullResult.metadata.model.split("/").pop()}
-                </span>
-                {message.fullResult.metadata.durationMs > 0 && (
-                  <span className="text-muted-foreground">{(message.fullResult.metadata.durationMs / 1000).toFixed(1)}s</span>
-                )}
-              </div>
-            </motion.div>
-          )}
-
-          {/* Research: structured sections */}
-          {!isSimpleChat && (
+          {/* Finalized Sections */}
+          {message.sections.length > 0 && (
             <ResponseArea
               sections={message.sections}
-              isStreaming={message.isStreaming && message.sections.length > 0 && !message.streamingText}
+              isStreaming={message.isStreaming}
             />
           )}
 
-          {/* Research metadata bar */}
-          {showMetadata && message.fullResult && (
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              transition={{ delay: 0.3 }}
-              className="mt-4 flex flex-wrap items-center gap-2 px-1 text-[11px] text-muted-foreground"
-            >
-              <span className={`rounded-md px-2 py-0.5 font-mono ${message.fullResult.metadata.isFallback ? "bg-secondary/15 text-secondary border border-secondary/20" : "bg-accent border border-border/50"}`}>
-                {message.fullResult.metadata.isFallback ? "Fallback: " : "Report: "}
-                {message.fullResult.metadata.model.split("/").pop()} ({message.fullResult.metadata.provider.toUpperCase()})
-              </span>
-              {message.fullResult.metadata.durationMs > 0 && (
-                <span className="text-muted-foreground">{(message.fullResult.metadata.durationMs / 1000).toFixed(1)}s total</span>
-              )}
-              <span className="rounded-md bg-primary/10 px-2 py-0.5 text-primary font-bold border border-primary/20">
-                {message.fullResult.metadata.intent}
-              </span>
-              {message.fullResult.agentResults && message.fullResult.agentResults.length > 0 && (
-                <span className="rounded-md bg-primary/10 px-2 py-0.5 text-primary font-bold border border-primary/20">
-                  {message.fullResult.agentResults.filter(r => !r.error || r.error === "skipped").length}/{message.fullResult.agentResults.length} agents OK
-                </span>
-              )}
-            </motion.div>
+          {/* Sources */}
+          {message.sources.length > 0 && (
+            <SourcesSection sources={message.sources} />
           )}
 
-          {/* Sources */}
-          {!isSimpleChat && message.sources.length > 0 && <SourcesSection sources={message.sources} />}
+          {/* ChatGPT-style Action Bar */}
+          {isFinalized && !message.error && (rawCopyText || message.fullResult) && (
+            <div className="mt-3 flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+              {rawCopyText && (
+                <button
+                  type="button"
+                  onClick={handleCopyResponse}
+                  title="Copy response"
+                  className="inline-flex h-7 items-center gap-1.5 rounded-lg px-2 transition-colors hover:bg-accent hover:text-foreground"
+                >
+                  {copied ? (
+                    <>
+                      <Check className="h-3.5 w-3.5" />
+                      <span>Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" />
+                      <span>Copy</span>
+                    </>
+                  )}
+                </button>
+              )}
 
-          {/* Export */}
-          {!isSimpleChat && isFinalized && message.sections.length > 0 && !message.error && message.fullResult && (
-            <ExportButtons onExport={(format) => onExport(message.fullResult!, format)} />
+              {canRegenerate && (
+                <button
+                  type="button"
+                  onClick={onRegenerate}
+                  title="Regenerate response"
+                  className="inline-flex h-7 items-center gap-1.5 rounded-lg px-2 transition-colors hover:bg-accent hover:text-foreground"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Regenerate</span>
+                </button>
+              )}
+
+              {message.fullResult && (
+                <ExportButtons
+                  onExport={(format) => onExport(message.fullResult!, format)}
+                />
+              )}
+
+              {message.fullResult?.metadata.model && (
+                <span className="ml-auto font-mono text-[11px] text-muted-foreground/70">
+                  {message.fullResult.metadata.model.split("/").pop()}
+                  {message.fullResult.metadata.durationMs > 0 &&
+                    ` · ${(message.fullResult.metadata.durationMs / 1000).toFixed(1)}s`}
+                </span>
+              )}
+            </div>
           )}
         </div>
       </div>
-    </motion.div>
-  );
-}, (prevProps, nextProps) => {
-  const prev = prevProps.message;
-  const next = nextProps.message;
-  // If the message is finalized, skip re-renders
-  if (!prev.isLoading && !prev.isStreaming && !next.isLoading && !next.isStreaming) {
-    return prev.id === next.id;
+    );
+  },
+  (prevProps, nextProps) => {
+    const prev = prevProps.message;
+    const next = nextProps.message;
+    if (
+      !prev.isLoading &&
+      !prev.isStreaming &&
+      !next.isLoading &&
+      !next.isStreaming
+    ) {
+      return (
+        prev.id === next.id &&
+        prev.showSteps === next.showSteps &&
+        prev.error === next.error &&
+        prev.sections.length === next.sections.length &&
+        prevProps.canRegenerate === nextProps.canRegenerate
+      );
+    }
+    return false;
   }
-  return false;
-});
+);
 
-// ── Component ──────────────────────────────────────────────────
+// ── Starter Prompts ────────────────────────────────────────────
+
+const STARTER_PROMPTS: { label: string; prompt: string; mode: WorkflowMode }[] = [
+  {
+    label: "Research AI agent patterns",
+    prompt: "Compare single-agent step-by-step execution vs multi-agent orchestration for reliability and latency",
+    mode: "research",
+  },
+  {
+    label: "Explain technical architecture",
+    prompt: "Explain how Server-Sent Events (SSE) streaming works in Next.js App Router",
+    mode: "chat",
+  },
+  {
+    label: "Draft a research plan",
+    prompt: "Help me plan a research report on edge computing trends in 2026",
+    mode: "planning",
+  },
+];
+
+// ── Main Page ──────────────────────────────────────────────────
 
 export default function HomePage() {
   const isMobile = useMobile();
-  const { getCached, setCached, getHistory, deleteHistoryItem, clearHistory } = useResearchCache();
+  const {
+    getCached,
+    getCachedByKey,
+    setCached,
+    getHistory,
+    deleteHistoryItem,
+    clearHistory,
+  } = useResearchCache();
 
-  // ── UI State ─────────────────────────────────────────────────
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [sidebarView, setSidebarView] = useState<"home" | "history">("home");
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
 
   useEffect(() => {
-    setSidebarOpen(!isMobile);
+    if (isMobile) setSidebarOpen(false);
   }, [isMobile]);
 
-  // ── Search State ─────────────────────────────────────────────
-  const [query, setQuery] = useState("");
-  const [workflowMode, setWorkflowMode] = useState<WorkflowMode>("research");
-  const [mode, setMode] = useState<SearchMode>("pro");
-  const [selectedModel, setSelectedModel] = useState("balanced-1");
-  const [disabledAgents, setDisabledAgents] = useState<AgentName[]>([]);
+  useEffect(() => {
+    setHistory(getHistory());
+  }, [getHistory]);
 
-  // ── Chat Messages State ──────────────────────────────────────
+  // ── Composer & Agent State ───────────────────────────────────
+  const [query, setQuery] = useState("");
+  const [workflowMode, setWorkflowMode] = useState<WorkflowMode>("chat");
+  const [mode] = useState<SearchMode>("pro");
+  const [selectedModel, setSelectedModel] = useState("auto");
+  const [webSearchEnabled, setWebSearchEnabled] = useState(true);
+
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const abortRef = useRef<AbortController | null>(null);
-  const revealTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
   const scrollAnchorRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const isNearBottomRef = useRef(true);
 
-  // ── Derived ──────────────────────────────────────────────────
   const hasMessages = messages.length > 0;
   const lastMessage = messages[messages.length - 1];
-  const isAnyLoading = lastMessage?.role === "assistant" && (lastMessage.isLoading || lastMessage.isStreaming);
+  const isAnyLoading = Boolean(
+    lastMessage?.role === "assistant" &&
+      (lastMessage.isLoading || lastMessage.isStreaming)
+  );
   const showHero = !hasMessages && !isAnyLoading;
-
-  // ── Auto-scroll ──────────────────────────────────────────────
-  const isNearBottomRef = useRef(true);
 
   useEffect(() => {
     const container = scrollContainerRef.current;
     if (!container) return;
     const handleScroll = () => {
-      const threshold = 150;
       isNearBottomRef.current =
-        container.scrollHeight - container.scrollTop - container.clientHeight < threshold;
+        container.scrollHeight - container.scrollTop - container.clientHeight < 140;
     };
     container.addEventListener("scroll", handleScroll, { passive: true });
     return () => container.removeEventListener("scroll", handleScroll);
@@ -483,15 +417,9 @@ export default function HomePage() {
     }
   }, [messages]);
 
-  // ── Load History on Mount ────────────────────────────────────
-  useEffect(() => {
-    setHistory(getHistory());
-  }, [getHistory]);
-
-  // ── Update Last Assistant Message ────────────────────────────
   const updateLastAssistant = useCallback(
     (updater: (msg: ChatMessage) => Partial<ChatMessage>) => {
-      setMessages(prev => {
+      setMessages((prev) => {
         const copy = [...prev];
         const lastIdx = copy.length - 1;
         if (lastIdx >= 0 && copy[lastIdx].role === "assistant") {
@@ -503,317 +431,300 @@ export default function HomePage() {
     []
   );
 
-  // ── New Thread Handler ───────────────────────────────────────
+  const handleStop = useCallback(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    updateLastAssistant((msg) => ({
+      isLoading: false,
+      isStreaming: false,
+      statusMessage: null,
+      sections:
+        msg.sections.length === 0 && msg.streamingText
+          ? [{ type: "paragraph", content: msg.streamingText }]
+          : msg.sections,
+      streamingText: "",
+    }));
+  }, [updateLastAssistant]);
+
   const handleNewThread = useCallback(() => {
     abortRef.current?.abort();
-    revealTimersRef.current.forEach(clearTimeout);
-    revealTimersRef.current = [];
+    abortRef.current = null;
     setMessages([]);
     setQuery("");
-    setSidebarView("home");
   }, []);
 
-  const handleSelectHistory = useCallback((historyQuery: string, historyWorkflowMode: WorkflowMode, historyMode: SearchMode) => {
-    setMessages([]);
-    setQuery(historyQuery);
-    setWorkflowMode(historyWorkflowMode);
-    setMode(historyMode);
-    setSidebarView("home");
-  }, []);
+  const handleSelectHistory = useCallback(
+    (entry: HistoryEntry) => {
+      abortRef.current?.abort();
+      abortRef.current = null;
 
-  const handleToggleAgent = useCallback((agent: AgentName) => {
-    setDisabledAgents(prev =>
-      prev.includes(agent) ? prev.filter(a => a !== agent) : [...prev, agent]
-    );
-  }, []);
+      setWorkflowMode(entry.workflowMode);
+      const cached =
+        (entry.cacheKey ? getCachedByKey(entry.cacheKey) : null) ??
+        getCached(entry.query, entry.workflowMode, entry.mode, entry.model);
 
-  const handleSetDisabledAgents = useCallback((agents: AgentName[]) => {
-    setDisabledAgents(agents);
-  }, []);
+      if (cached) {
+        const userMsg: ChatMessage = {
+          id: generateId(),
+          role: "user",
+          timestamp: entry.timestamp,
+          query: entry.query,
+          sections: [],
+          sources: [],
+          fullResult: null,
+          streamingText: "",
+          steps: [],
+          showSteps: false,
+          statusMessage: null,
+          isStreaming: false,
+          isLoading: false,
+          error: null,
+        };
+        const assistantMsg = createAssistantMessage({
+          fullResult: cached,
+          sections: toResponseSections(cached),
+          sources: cached.sources,
+          steps: cached.metadata.steps ?? [],
+          showSteps: false,
+          isLoading: false,
+          isStreaming: false,
+          statusMessage: null,
+        });
+        setMessages([userMsg, assistantMsg]);
+        setQuery("");
+      } else {
+        setMessages([]);
+        setQuery(entry.query);
+      }
+    },
+    [getCached, getCachedByKey]
+  );
 
-  const toggleThinking = useCallback((messageId: string) => {
-    setMessages(prev =>
-      prev.map(m =>
-        m.id === messageId ? { ...m, showThinking: !m.showThinking } : m
+  const toggleSteps = useCallback((messageId: string) => {
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === messageId ? { ...m, showSteps: !m.showSteps } : m
       )
     );
   }, []);
 
-  // ── Clear History Handler ────────────────────────────────────
   const handleClearHistory = useCallback(() => {
     clearHistory();
     setHistory([]);
   }, [clearHistory]);
 
-  // ── Progressive Section Reveal ───────────────────────────────
-  const revealSections = useCallback(
-    (allSections: ResponseSection[], sources: Source[]) => {
-      revealTimersRef.current.forEach(clearTimeout);
-      revealTimersRef.current = [];
+  const submitQuery = useCallback(
+    async (
+      rawQuery: string,
+      files: ParsedFile[] = [],
+      overrideWorkflowMode?: WorkflowMode,
+      baseMessages?: ChatMessage[]
+    ) => {
+      const currentQuery = rawQuery.trim();
+      if (!currentQuery) return;
 
-      allSections.forEach((section, i) => {
-        const timer = setTimeout(() => {
-          updateLastAssistant(msg => ({
-            sections: [...msg.sections, section],
-            ...(i === allSections.length - 1
-              ? { isStreaming: false, sources }
-              : {}),
-          }));
-        }, (i + 1) * 150);
-        revealTimersRef.current.push(timer);
-      });
-    },
-    [updateLastAssistant]
-  );
+      const activeWorkflow = overrideWorkflowMode ?? workflowMode;
+      const sourceMessages = baseMessages ?? messages;
 
-  // ── Submit Handler ───────────────────────────────────────────
-  const handleSubmit = useCallback(async (files: ParsedFile[] = []) => {
-    if (!query.trim() || isAnyLoading) return;
-
-    const currentQuery = query.trim();
-
-    // ── Append user message ─────────────────────────────────
-    const userMsg: ChatMessage = {
-      id: generateId(),
-      role: "user",
-      timestamp: Date.now(),
-      query: currentQuery,
-      files: files.length > 0 ? files : undefined,
-      sections: [],
-      sources: [],
-      fullResult: null,
-      streamingText: "",
-      routeComplexity: null,
-      agentStatuses: {},
-      showAgentPanel: false,
-      statusMessage: null,
-      isStreaming: false,
-      isLoading: false,
-      error: null,
-      thinkingSteps: [],
-      showThinking: false,
-    };
-
-    // Build conversation history from current messages BEFORE appending new ones
-    const conversationHistory = toConversationHistory(messages);
-
-    // ── Check Cache First ──────────────────────────────────
-    const cached = getCached(currentQuery, workflowMode, mode, selectedModel);
-    if (cached && files.length === 0) {
-      const allSections = toResponseSections(cached);
-      const assistantMsg = createAssistantMessage({
-        fullResult: cached,
-        isLoading: false,
-        isStreaming: true,
+      const userMsg: ChatMessage = {
+        id: generateId(),
+        role: "user",
+        timestamp: Date.now(),
+        query: currentQuery,
+        files: files.length > 0 ? files : undefined,
+        sections: [],
+        sources: [],
+        fullResult: null,
+        streamingText: "",
+        steps: [],
+        showSteps: false,
         statusMessage: null,
-        routeComplexity:
-          cached.metadata.workflowMode === "research" &&
-            cached.agentResults &&
-            cached.agentResults.length > 0
-            ? "research"
-            : "simple",
-        agentStatuses: cached.metadata.agentTrace
-          ? Object.fromEntries(
-            cached.metadata.agentTrace.map((t) => [
-              t.agent,
-              {
-                status: t.status,
-                model: t.model,
-                provider: t.provider,
-                durationMs: t.durationMs,
-                isFallback: t.isFallback,
-              } satisfies AgentState,
-            ])
-          ) as Partial<Record<AgentName, AgentState>>
-          : initialAgentStates(),
-      });
+        isStreaming: false,
+        isLoading: false,
+        error: null,
+      };
 
-      setMessages(prev => [...prev, userMsg, assistantMsg]);
-      setQuery("");
-      setHistory(getHistory());
+      const conversationHistory = toConversationHistory(sourceMessages);
 
-      // Progressive reveal
-      setTimeout(() => revealSections(allSections, cached.sources), 50);
-      return;
-    }
-
-    // ── Append assistant placeholder ────────────────────────
-    const assistantMsg = createAssistantMessage();
-    setMessages(prev => [...prev, userMsg, assistantMsg]);
-    setQuery("");
-
-    // ── Abort Previous Request ──────────────────────────────
-    abortRef.current?.abort();
-    const abort = new AbortController();
-    abortRef.current = abort;
-
-    try {
-      const res = await fetch("/api/research", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          query: currentQuery,
-          workflowMode,
-          mode,
-          model: selectedModel,
-          stream: true,
-          files,
-          conversationHistory,
-          disabledAgents,
-        }),
-        signal: abort.signal,
-      });
-
-      // ── Non-Streaming JSON Response ──────────────────────
-      const contentType = res.headers.get("content-type") ?? "";
-      if (contentType.includes("application/json")) {
-        const data: ResearchApiResponse = await res.json();
-        const responseData = data.data;
-        if (!data.success || !responseData) throw new Error(data.error ?? "Request failed");
-
-        const allSections = toResponseSections(responseData);
-        setCached(currentQuery, workflowMode, mode, selectedModel, responseData);
-        updateLastAssistant(() => ({
-          fullResult: responseData,
-          isLoading: false,
-          isStreaming: true,
-          statusMessage: null,
-          routeComplexity:
-            responseData.metadata.workflowMode === "research" &&
-              responseData.agentResults &&
-              responseData.agentResults.length > 0
-              ? "research"
-              : "simple",
-        }));
-        if (responseData.metadata.workflowMode) {
-          setWorkflowMode(responseData.metadata.workflowMode);
+      // Check cache only for fresh non-file queries
+      if (files.length === 0 && !baseMessages) {
+        const cached = getCached(currentQuery, activeWorkflow, mode, selectedModel);
+        if (cached) {
+          const assistantMsg = createAssistantMessage({
+            fullResult: cached,
+            sections: toResponseSections(cached),
+            sources: cached.sources,
+            steps: cached.metadata.steps ?? [],
+            showSteps: false,
+            isLoading: false,
+            isStreaming: false,
+            statusMessage: null,
+          });
+          setMessages([...sourceMessages, userMsg, assistantMsg]);
+          setQuery("");
+          setHistory(getHistory());
+          return;
         }
-        revealSections(allSections, responseData.sources);
-        setHistory(getHistory());
-        return;
       }
 
-      // ── SSE Streaming Response ───────────────────────────
-      updateLastAssistant(() => ({
-        isLoading: false,
-        isStreaming: true,
-      }));
-
-      await readStream(res, {
-        onRouteDecision: ({ complexity }) => {
-          updateLastAssistant(() => ({
-            routeComplexity: complexity,
-            showAgentPanel: complexity === "research",
-            statusMessage: complexity === "research" ? "Launching research agents..." : "Generating response...",
-          }));
-        },
-        onWorkflowMode: ({ mode: nextWorkflowMode, autoSwitched }) => {
-          setWorkflowMode(nextWorkflowMode);
-          updateLastAssistant(() => ({
-            statusMessage:
-              autoSwitched && nextWorkflowMode === "research"
-                ? "Detected research intent. Switching to Research Mode..."
-                : nextWorkflowMode === "planning"
-                  ? "Planning workflow active..."
-                  : undefined,
-          }));
-        },
-        onStatus: (_phase, message) => {
-          if (message) {
-            updateLastAssistant(() => ({ statusMessage: message }));
-          }
-        },
-        onToken: (text) => {
-          updateLastAssistant(msg => ({
-            streamingText: msg.streamingText + text,
-            statusMessage: null,
-          }));
-        },
-        onResult: (result) => {
-          const allSections = toResponseSections(result);
-          setCached(currentQuery, result.metadata.workflowMode ?? workflowMode, mode, selectedModel, result);
-          updateLastAssistant(() => ({
-            streamingText: "",
-            fullResult: result,
-            sections: allSections,
-            sources: result.sources,
-          }));
-          if (result.metadata.workflowMode) {
-            setWorkflowMode(result.metadata.workflowMode);
-          }
-          setHistory(getHistory());
-        },
-        onError: (message) => {
-          updateLastAssistant(() => ({
-            error: message,
-            isLoading: false,
-            isStreaming: false,
-          }));
-        },
-        onDone: () => {
-          updateLastAssistant(() => ({
-            isStreaming: false,
-            isLoading: false,
-            statusMessage: null,
-            showAgentPanel: false,
-            showThinking: false,
-          }));
-        },
-        onAgentStatus: (event: AgentStatusEvent) => {
-          updateLastAssistant(msg => ({
-            agentStatuses: {
-              ...msg.agentStatuses,
-              [event.agent]: {
-                status: event.status,
-                model: event.model,
-                provider: event.provider,
-                durationMs: event.durationMs,
-                isFallback: event.isFallback,
-                error: event.error,
-              },
-            },
-          }));
-        },
-        onThinking: (step: ThinkingStep) => {
-          updateLastAssistant(msg => ({
-            thinkingSteps: [...msg.thinkingSteps, step],
-          }));
-        },
+      const assistantMsg = createAssistantMessage({
+        showSteps: activeWorkflow === "research",
       });
-    } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") return;
-      updateLastAssistant(() => ({
-        isLoading: false,
-        isStreaming: false,
-        statusMessage: null,
-        showAgentPanel: false,
-        error: err instanceof Error ? err.message : "Something went wrong",
-      }));
-    }
-  }, [query, workflowMode, mode, selectedModel, isAnyLoading, messages, getCached, setCached, getHistory, disabledAgents, updateLastAssistant, revealSections]);
+      setMessages([...sourceMessages, userMsg, assistantMsg]);
+      setQuery("");
 
-  // ── Mobile Viewport Fix ──────────────────────────────────────
-  const [viewportBottom, setViewportBottom] = useState(0);
+      abortRef.current?.abort();
+      const abort = new AbortController();
+      abortRef.current = abort;
 
-  useEffect(() => {
-    if (!window.visualViewport) return;
+      try {
+        const res = await fetch("/api/research", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            query: currentQuery,
+            workflowMode: activeWorkflow,
+            mode,
+            model: selectedModel,
+            webSearchEnabled,
+            files,
+            conversationHistory,
+          }),
+          signal: abort.signal,
+        });
 
-    const handleResize = () => {
-      const vv = window.visualViewport;
-      if (!vv) return;
-      const offset = window.innerHeight - vv.height;
-      setViewportBottom(offset > 0 ? offset : 0);
-    };
+        const contentType = res.headers.get("content-type") ?? "";
+        if (!res.ok || contentType.includes("application/json")) {
+          const data: ResearchApiResponse = await res.json().catch(() => ({
+            success: false,
+            error: `Request failed (${res.status})`,
+          }));
+          throw new Error(data.error ?? `Request failed (${res.status})`);
+        }
 
-    window.visualViewport.addEventListener("resize", handleResize);
-    window.visualViewport.addEventListener("scroll", handleResize);
-    return () => {
-      window.visualViewport?.removeEventListener("resize", handleResize);
-      window.visualViewport?.removeEventListener("scroll", handleResize);
-    };
-  }, []);
+        updateLastAssistant(() => ({
+          isLoading: false,
+          isStreaming: true,
+        }));
 
-  // ── Export Handler ───────────────────────────────────────────
+        await readStream(res, {
+          onStatus: (message) => {
+            if (message) {
+              updateLastAssistant(() => ({ statusMessage: message }));
+            }
+          },
+          onStep: (step) => {
+            updateLastAssistant((msg) => {
+              const existingIdx = msg.steps.findIndex((s) => s.id === step.id);
+              const nextSteps = [...msg.steps];
+              if (existingIdx >= 0) {
+                nextSteps[existingIdx] = step;
+              } else {
+                nextSteps.push(step);
+              }
+              return { steps: nextSteps };
+            });
+          },
+          onWorkflowMode: ({ mode: nextMode }) => {
+            setWorkflowMode(nextMode);
+          },
+          onToken: (text) => {
+            updateLastAssistant((msg) => ({
+              streamingText: msg.streamingText + text,
+              statusMessage: null,
+            }));
+          },
+          onResult: (result) => {
+            const sections = toResponseSections(result);
+            setCached(
+              currentQuery,
+              result.metadata.workflowMode ?? activeWorkflow,
+              mode,
+              selectedModel,
+              result
+            );
+            updateLastAssistant(() => ({
+              streamingText: "",
+              fullResult: result,
+              sections,
+              sources: result.sources,
+              steps: result.metadata.steps ?? [],
+              statusMessage: null,
+            }));
+            setHistory(getHistory());
+          },
+          onError: (message) => {
+            updateLastAssistant(() => ({
+              error: message,
+              isLoading: false,
+              isStreaming: false,
+              statusMessage: null,
+            }));
+          },
+          onDone: () => {
+            updateLastAssistant((msg) => ({
+              isLoading: false,
+              isStreaming: false,
+              statusMessage: null,
+              showSteps: false,
+              sections:
+                msg.sections.length === 0 && msg.streamingText
+                  ? [{ type: "paragraph", content: msg.streamingText }]
+                  : msg.sections,
+            }));
+          },
+        });
+
+        // Guarantee finalized state even if server closed without explicit done
+        updateLastAssistant((msg) => ({
+          isLoading: false,
+          isStreaming: false,
+          statusMessage: null,
+          sections:
+            msg.sections.length === 0 && msg.streamingText
+              ? [{ type: "paragraph", content: msg.streamingText }]
+              : msg.sections,
+        }));
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        updateLastAssistant(() => ({
+          isLoading: false,
+          isStreaming: false,
+          statusMessage: null,
+          error: err instanceof Error ? err.message : "Something went wrong",
+        }));
+      }
+    },
+    [
+      workflowMode,
+      mode,
+      selectedModel,
+      webSearchEnabled,
+      messages,
+      getCached,
+      setCached,
+      getHistory,
+      updateLastAssistant,
+    ]
+  );
+
+  const handleSubmit = useCallback(
+    (files: ParsedFile[] = []) => {
+      if (isAnyLoading) return;
+      void submitQuery(query, files);
+    },
+    [isAnyLoading, query, submitQuery]
+  );
+
+  const handleRegenerate = useCallback(() => {
+    if (isAnyLoading || messages.length < 2) return;
+    const lastUserIdx = messages.length - 2;
+    const lastUser = messages[lastUserIdx];
+    if (lastUser?.role !== "user" || !lastUser.query) return;
+    const priorMessages = messages.slice(0, lastUserIdx);
+    void submitQuery(lastUser.query, lastUser.files ?? [], undefined, priorMessages);
+  }, [isAnyLoading, messages, submitQuery]);
+
   const handleExport = useCallback(
     async (result: ResearchResult, format: "md" | "pdf" | "txt") => {
       if (format === "pdf") {
@@ -826,20 +737,21 @@ export default function HomePage() {
       const text =
         format === "txt"
           ? markdown
-            .replace(/^##\s+/gm, "")
-            .replace(/^\d+\.\s+\[([^\]]+)\]\([^)]+\)/gm, "$1")
-            .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-            .replace(/^---$/gm, "")
-            .replace(/^\*.*\*$/gm, "")
+              .replace(/^#+\s+/gm, "")
+              .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+              .replace(/^---$/gm, "")
           : markdown;
 
       const blob = new Blob([text], {
-        type: format === "txt" ? "text/plain;charset=utf-8" : "text/markdown;charset=utf-8",
+        type:
+          format === "txt"
+            ? "text/plain;charset=utf-8"
+            : "text/markdown;charset=utf-8",
       });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `research-report.${format}`;
+      a.download = `resagent-report.${format}`;
       a.click();
       URL.revokeObjectURL(url);
     },
@@ -847,7 +759,7 @@ export default function HomePage() {
   );
 
   return (
-    <div className="flex h-full">
+    <div className="flex h-dvh w-full overflow-hidden bg-background text-foreground">
       <Sidebar
         open={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
@@ -856,112 +768,117 @@ export default function HomePage() {
         history={history}
         onSelectHistory={handleSelectHistory}
         onClearHistory={handleClearHistory}
-        onDeleteHistoryItem={(id) => {
-          const updated = deleteHistoryItem(id);
-          setHistory(updated);
-        }}
-        activeView={sidebarView}
-        onViewChange={setSidebarView}
-        activeQuery={messages[messages.length - 1]?.role === "user" ? messages[messages.length - 1]?.query : undefined}
+        onDeleteHistoryItem={(id) => setHistory(deleteHistoryItem(id))}
+        activeQuery={
+          messages.findLast?.((m) => m.role === "user")?.query ?? null
+        }
       />
 
-      <main className="flex min-h-dvh flex-1 flex-col relative">
-        <div className="streak-container">
-          <div className="streak-1" />
-          <div className="streak-2" />
-          <div className="streak-3" />
-        </div>
-
-        {/* Header with Menu Button */}
-        {!sidebarOpen && (
-          <div className="flex items-center px-4 py-3 absolute top-0 left-0 z-20">
-            <MobileMenuButton onClick={() => setSidebarOpen(true)} />
+      <main className="relative flex flex-1 flex-col min-w-0 h-full">
+        {/* Top Bar (ChatGPT Desktop Header) */}
+        <header className="flex h-14 shrink-0 items-center justify-between px-3 sm:px-4">
+          <div className="flex items-center gap-1.5">
+            {!sidebarOpen && (
+              <>
+                <MobileMenuButton onClick={() => setSidebarOpen(true)} />
+                <button
+                  type="button"
+                  onClick={handleNewThread}
+                  title="New chat"
+                  aria-label="New chat"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                >
+                  <SquarePen className="h-5 w-5" />
+                </button>
+              </>
+            )}
+            <ModelSelector
+              selected={selectedModel}
+              onSelect={setSelectedModel}
+            />
           </div>
-        )}
+        </header>
 
-        {/* Content area — scrollable middle */}
-        <div
-          ref={scrollContainerRef}
-          className="flex flex-1 flex-col items-center justify-start overflow-y-auto px-3 sm:px-4 pb-40 md:pb-52 w-full"
-        >
-          <div className="w-full max-w-3xl">
-            {hasMessages && <div className="mt-6 md:mt-10" />}
-
-            {/* Chat messages */}
-            {messages.map((msg) => (
-              <ChatMessageBubble
-                key={msg.id}
-                message={msg}
-                onExport={handleExport}
-                onToggleThinking={toggleThinking}
-              />
-            ))}
-
-            {/* Scroll anchor */}
-            <div ref={scrollAnchorRef} />
-          </div>
-        </div>
-
-        {/* Unified sleek floating bottom search bar OR centered hero bar */}
-        <div
-          style={{ bottom: showHero ? 0 : `${viewportBottom}px` }}
-          className={
-            showHero
-              ? "absolute inset-0 z-30 flex flex-col items-center md:pt-[22vh] pt-[18vh] pointer-events-none px-4 transition-all duration-300"
-              : "absolute inset-x-0 z-30 flex justify-center pb-4 md:pb-6 pt-6 md:pt-10 pointer-events-none px-3 md:px-4 transition-all duration-300"
-          }
-        >
-          {/* Fading gradient background for text readability only when sticky bottom */}
-          {!showHero && (
-            <div className="absolute inset-x-0 bottom-0 top-0 bg-gradient-to-t from-background via-background/80 to-transparent pointer-events-none" />
-          )}
-
-          {/* Hero headline */}
-          {showHero && (
-            <motion.div
-              initial={{ opacity: 0, y: -10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
-              className="text-center mb-8 pointer-events-none"
-            >
-              <h1 className="mb-4 text-4xl font-heading font-bold tracking-[-0.02em] md:text-5xl leading-[1.1]">
-                What do you want to <span className="text-gradient">research?</span>
+        {/* Conversation Area */}
+        {showHero ? (
+          <div className="flex flex-1 flex-col items-center justify-center px-4 pb-16">
+            <div className="w-full max-w-2xl">
+              <h1 className="mb-7 text-center text-2xl sm:text-3xl font-semibold tracking-tight text-foreground">
+                What can I help with?
               </h1>
-              <p className="text-base text-muted-foreground md:text-lg max-w-md mx-auto leading-relaxed">
-                Powered by deep reasoning and multi-agent coordination.
-              </p>
-            </motion.div>
-          )}
 
-          <motion.div
-            layout
-            initial={{ y: 20, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            className="w-full max-w-3xl relative z-10 pointer-events-auto"
-          >
-            <div className={`w-full rounded-3xl md:rounded-[2rem] p-2.5 md:p-4 transition-all duration-500 border-shine ${showHero ? "glass-card gold-glow" : "glass-strong"}`}>
               <SearchInput
                 value={query}
                 onChange={setQuery}
                 onSubmit={handleSubmit}
-                isLoading={!!isAnyLoading}
+                onStop={handleStop}
+                isLoading={isAnyLoading}
                 workflowMode={workflowMode}
+                onWorkflowModeChange={setWorkflowMode}
+                webSearchEnabled={webSearchEnabled}
+                onToggleWebSearch={() => setWebSearchEnabled((v) => !v)}
               />
-              <div className="mt-3 flex justify-between items-center ml-1">
-                <SearchControls
-                  workflowMode={workflowMode}
-                  onWorkflowModeChange={setWorkflowMode}
-                  selectedModel={selectedModel}
-                  onModelChange={setSelectedModel}
-                  disabledAgents={disabledAgents}
-                  onToggleAgent={handleToggleAgent}
-                  onSetDisabledAgents={handleSetDisabledAgents}
-                />
+
+              {/* Subtle starter chips */}
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                {STARTER_PROMPTS.map((item) => (
+                  <button
+                    key={item.label}
+                    type="button"
+                    onClick={() => {
+                      setWorkflowMode(item.mode);
+                      void submitQuery(item.prompt, [], item.mode);
+                    }}
+                    className="rounded-full border border-border bg-[#262626] px-3.5 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-[#2f2f2f] hover:text-foreground"
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div
+              ref={scrollContainerRef}
+              className="flex-1 overflow-y-auto px-4 pb-6"
+            >
+              <div className="mx-auto w-full max-w-3xl pb-6">
+                {messages.map((msg, index) => (
+                  <ChatMessageBubble
+                    key={msg.id}
+                    message={msg}
+                    canRegenerate={index === messages.length - 1}
+                    onExport={handleExport}
+                    onToggleSteps={toggleSteps}
+                    onRegenerate={handleRegenerate}
+                  />
+                ))}
+                <div ref={scrollAnchorRef} />
               </div>
             </div>
 
-          </motion.div>
-        </div>
+            {/* Bottom Composer */}
+            <div className="shrink-0 px-4 pb-4 pt-2 bg-background">
+              <div className="mx-auto w-full max-w-3xl">
+                <SearchInput
+                  value={query}
+                  onChange={setQuery}
+                  onSubmit={handleSubmit}
+                  onStop={handleStop}
+                  isLoading={isAnyLoading}
+                  workflowMode={workflowMode}
+                  onWorkflowModeChange={setWorkflowMode}
+                  webSearchEnabled={webSearchEnabled}
+                  onToggleWebSearch={() => setWebSearchEnabled((v) => !v)}
+                />
+                <p className="mt-2 text-center text-[11px] text-muted-foreground/70">
+                  ResAgent can make mistakes. Verify important information.
+                </p>
+              </div>
+            </div>
+          </>
+        )}
       </main>
     </div>
   );

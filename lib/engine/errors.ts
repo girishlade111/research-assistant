@@ -48,7 +48,7 @@ export function classifyError(error: unknown, provider?: string): ResearchError 
   }
 
   if (error instanceof TypeError && error.message.includes("fetch")) {
-    return new ResearchError("Network error — could not reach API", "network", {
+    return new ResearchError("Network error: could not reach API", "network", {
       provider,
     });
   }
@@ -59,7 +59,7 @@ export function classifyError(error: unknown, provider?: string): ResearchError 
       return new ResearchError("Rate limit exceeded", "rate_limit", { provider });
     }
     if (msg.includes("unauthorized") || msg.includes("401") || msg.includes("api key")) {
-      return new ResearchError("Authentication failed — check API key", "auth", {
+      return new ResearchError("Authentication failed: check API key", "auth", {
         provider,
         statusCode: 401,
       });
@@ -70,7 +70,7 @@ export function classifyError(error: unknown, provider?: string): ResearchError 
       });
     }
     if (msg.includes("context length") || msg.includes("max_tokens") || msg.includes("token limit") || msg.includes("too many tokens")) {
-      return new ResearchError("Context window exceeded — try a shorter query", "token_exceeded", { provider });
+      return new ResearchError("Context window exceeded: try a shorter query", "token_exceeded", { provider });
     }
     if (msg.includes("invalid json") || msg.includes("unexpected token") || (msg.includes("json") && msg.includes("parse"))) {
       return new ResearchError("Failed to parse model response", "parse_error", { provider });
@@ -84,7 +84,7 @@ export function classifyError(error: unknown, provider?: string): ResearchError 
 export function userFacingMessage(error: ResearchError): string {
   switch (error.kind) {
     case "rate_limit":
-      return "Too many requests — retrying with a different provider...";
+      return "Too many requests: retrying with a different provider...";
     case "auth":
       return "API key is missing or invalid. Please check your configuration.";
     case "network":
