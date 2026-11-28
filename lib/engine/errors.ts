@@ -1,4 +1,26 @@
 export type ErrorKind =
+  | "invalid_request"
+  | "unauthorized"
+  | "rate_limited"
+  | "provider_unavailable"
+  | "provider_auth"
+  | "provider_timeout"
+  | "provider_rate_limit"
+  | "search_unavailable"
+  | "search_empty"
+  | "crawl_unavailable"
+  | "crawl_blocked"
+  | "unsafe_url"
+  | "invalid_extracted_content"
+  | "invalid_model_response"
+  | "insufficient_evidence"
+  | "citation_validation_failed"
+  | "budget_exhausted"
+  | "research_cancelled"
+  | "worker_failure"
+  | "persistence_failure"
+  | "internal_error"
+  // Legacy aliases preserved for backward compatibility
   | "rate_limit"
   | "auth"
   | "network"
@@ -12,26 +34,47 @@ export class ResearchError extends Error {
   readonly provider?: string;
   readonly statusCode?: number;
   readonly retryable: boolean;
+  readonly details?: Record<string, unknown>;
 
   constructor(
     message: string,
     kind: ErrorKind,
-    options?: { provider?: string; statusCode?: number }
+    options?: {
+      provider?: string;
+      statusCode?: number;
+      retryable?: boolean;
+      details?: Record<string, unknown>;
+    }
   ) {
     super(message);
     this.name = "ResearchError";
     this.kind = kind;
     this.provider = options?.provider;
     this.statusCode = options?.statusCode;
-    this.retryable = isRetryable(kind, options?.statusCode);
+    this.details = options?.details;
+    this.retryable =
+      options?.retryable !== undefined
+        ? options.retryable
+        : isRetryable(kind, options?.statusCode);
   }
 }
 
 function isRetryable(kind: ErrorKind, statusCode?: number): boolean {
-  if (kind === "rate_limit") return true;
-  if (kind === "network") return true;
-  if (kind === "provider_down") return true;
-  if (kind === "parse_error") return true;
+  if (
+    kind === "rate_limit" ||
+    kind === "rate_limited" ||
+    kind === "provider_rate_limit" ||
+    kind === "network" ||
+    kind === "provider_down" ||
+    kind === "provider_unavailable" ||
+    kind === "provider_timeout" ||
+    kind === "search_unavailable" ||
+    kind === "crawl_unavailable" ||
+    kind === "parse_error" ||
+    kind === "invalid_model_response"
+  ) {
+    return true;
+  }
   if (statusCode && statusCode >= 500) return true;
   return false;
 }
@@ -39,62 +82,125 @@ function isRetryable(kind: ErrorKind, statusCode?: number): boolean {
 export function classifyError(error: unknown, provider?: string): ResearchError {
   if (error instanceof ResearchError) return error;
 
-  // AbortSignal.timeout() throws a DOMException with name "TimeoutError"
   if (error instanceof DOMException && error.name === "TimeoutError") {
-    return new ResearchError("Request timed out", "network", { provider });
+    return new ResearchError("Request timed out", "provider_timeout", { provider });
   }
   if (error instanceof Error && error.name === "AbortError") {
-    return new ResearchError("Request aborted", "network", { provider });
+    return new ResearchError("Request cancelled", "research_cancelled", {
+      provider,
+      retryable: false,
+    });
   }
 
-  if (error instanceof TypeError && error.message.includes("fetch")) {
-    return new ResearchError("Network error: could not reach API", "network", {
+  if (error instanceof TypeError && error.message.toLowerCase().includes("fetch")) {
+    return new ResearchError("Network error: could not reach service", "provider_unavailable", {
       provider,
     });
   }
 
   if (error instanceof Error) {
     const msg = error.message.toLowerCase();
-    if (msg.includes("rate limit") || msg.includes("429")) {
-      return new ResearchError("Rate limit exceeded", "rate_limit", { provider });
+    if (msg.includes("cancelled") || msg.includes("aborted")) {
+      return new ResearchError("Research cancelled", "research_cancelled", {
+        provider,
+        retryable: false,
+      });
     }
-    if (msg.includes("unauthorized") || msg.includes("401") || msg.includes("api key")) {
-      return new ResearchError("Authentication failed: check API key", "auth", {
+    if (msg.includes("rate limit") || msg.includes("429")) {
+      return new ResearchError("Rate limit exceeded", "provider_rate_limit", {
+        provider,
+        statusCode: 429,
+      });
+    }
+    if (msg.includes("unauthorized") || msg.includes("401") || msg.includes("403") || msg.includes("api key")) {
+      return new ResearchError("Authentication failed: check credentials", "provider_auth", {
         provider,
         statusCode: 401,
+        retryable: false,
       });
     }
     if (msg.includes("502") || msg.includes("503") || msg.includes("504")) {
-      return new ResearchError("Provider temporarily unavailable", "provider_down", {
+      return new ResearchError("Provider temporarily unavailable", "provider_unavailable", {
         provider,
       });
     }
-    if (msg.includes("context length") || msg.includes("max_tokens") || msg.includes("token limit") || msg.includes("too many tokens")) {
-      return new ResearchError("Context window exceeded: try a shorter query", "token_exceeded", { provider });
+    if (
+      msg.includes("context length") ||
+      msg.includes("max_tokens") ||
+      msg.includes("token limit") ||
+      msg.includes("too many tokens")
+    ) {
+      return new ResearchError("Context window exceeded: try a shorter query", "token_exceeded", {
+        provider,
+        retryable: false,
+      });
     }
-    if (msg.includes("invalid json") || msg.includes("unexpected token") || (msg.includes("json") && msg.includes("parse"))) {
-      return new ResearchError("Failed to parse model response", "parse_error", { provider });
+    if (
+      msg.includes("invalid json") ||
+      msg.includes("unexpected token") ||
+      (msg.includes("json") && msg.includes("parse"))
+    ) {
+      return new ResearchError("Failed to parse model response", "invalid_model_response", {
+        provider,
+      });
     }
-    return new ResearchError(error.message, "unknown", { provider });
+    return new ResearchError(error.message, "internal_error", { provider, retryable: false });
   }
 
-  return new ResearchError("An unknown error occurred", "unknown", { provider });
+  return new ResearchError("An unknown error occurred", "internal_error", {
+    provider,
+    retryable: false,
+  });
 }
 
 export function userFacingMessage(error: ResearchError): string {
   switch (error.kind) {
+    case "invalid_request":
+      return "Invalid research request. Check your query and attachments.";
+    case "unauthorized":
+      return "Unauthorized request. Please authenticate your session.";
     case "rate_limit":
-      return "Too many requests: retrying with a different provider...";
+    case "rate_limited":
+    case "provider_rate_limit":
+      return "Too many requests: retrying or switching to an alternative provider.";
     case "auth":
+    case "provider_auth":
       return "API key is missing or invalid. Please check your configuration.";
+    case "provider_timeout":
     case "network":
-      return "Could not connect to the service. Check your internet connection.";
+      return "Service request timed out or could not connect.";
     case "provider_down":
-      return "The AI provider is temporarily down. Trying an alternative...";
-    case "token_exceeded":
-      return "The query is too complex. Try a shorter or simpler question.";
+    case "provider_unavailable":
+      return "The AI provider is temporarily unavailable.";
+    case "search_unavailable":
+      return "Search service is unavailable right now.";
+    case "search_empty":
+      return "Search returned no useful results for this query.";
+    case "crawl_unavailable":
+      return "Web crawler service is unavailable.";
+    case "crawl_blocked":
+      return "Target page blocked automated access.";
+    case "unsafe_url":
+      return "Blocked unsafe or internal URL.";
+    case "invalid_extracted_content":
+      return "Source did not yield readable research content.";
     case "parse_error":
-      return "Failed to process the response. Trying again...";
+    case "invalid_model_response":
+      return "Received a malformed model response.";
+    case "insufficient_evidence":
+      return "Available sources do not provide enough verified evidence.";
+    case "citation_validation_failed":
+      return "Report citation validation found unsupported claims.";
+    case "budget_exhausted":
+      return "Research budget reached; returning verified partial results.";
+    case "research_cancelled":
+      return "Research was cancelled.";
+    case "worker_failure":
+      return "Background research worker encountered an unexpected error.";
+    case "persistence_failure":
+      return "Failed to persist research state.";
+    case "token_exceeded":
+      return "Context window exceeded. Try a narrower question or fewer files.";
     default:
       return "Something went wrong. Please try again.";
   }

@@ -1,0 +1,150 @@
+services:
+  egress-proxy:
+    image: ubuntu/squid:6.6-24.04_beta
+    container_name: resagent-egress-proxy
+    restart: unless-stopped
+    volumes:
+      - ./infrastructure/security/crawler-egress-policy/squid.conf:/etc/squid/squid.conf:ro
+    networks:
+      - research_internal
+      - research_egress
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+      - SETUID
+      - SETGID
+      - DAC_OVERRIDE
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 256M
+    healthcheck:
+      test: ["CMD-SHELL", "squid -k check || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  searxng:
+    image: searxng/searxng:2026.11.18-b867c56a5
+    container_name: resagent-searxng
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./infrastructure/searxng/settings.yml:/etc/searxng/settings.yml:ro
+      - searxng_data:/var/cache/searxng
+    environment:
+      - SEARXNG_BASE_URL=http://127.0.0.1:8080/
+      - SEARXNG_SECRET=${SEARXNG_SECRET:-dev-change-me-searxng-secret-key}
+    networks:
+      - research_internal
+      - research_egress
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETGID
+      - SETUID
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "1.00"
+          memory: 512M
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/healthz"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  crawl4ai:
+    image: unclecode/crawl4ai:0.9.6
+    container_name: resagent-crawl4ai
+    restart: unless-stopped
+    depends_on:
+      egress-proxy:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:11235:11235"
+    shm_size: "1gb"
+    volumes:
+      - ./infrastructure/crawl4ai/configuration/config.yml:/app/config.yml:ro
+    environment:
+      - CRAWL4AI_API_TOKEN=${CRAWL4AI_API_TOKEN:-dev-change-me-crawl4ai-token}
+      - CRAWL4AI_ALLOW_DEEP_CRAWL=${CRAWL4AI_ALLOW_DEEP_CRAWL:-false}
+      - HTTP_PROXY=http://egress-proxy:3128
+      - HTTPS_PROXY=http://egress-proxy:3128
+      - NO_PROXY=localhost,127.0.0.1,searxng,crawl4ai,egress-proxy
+    networks:
+      - research_internal
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "2.00"
+          memory: 2048M
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:11235/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
+
+  # Optional containerized Next.js application profile:
+  # docker compose --profile full-stack up -d
+  app:
+    profiles: ["full-stack"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: resagent-app
+    restart: unless-stopped
+    depends_on:
+      searxng:
+        condition: service_healthy
+      crawl4ai:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - resagent_db:/app/data
+    environment:
+      - NODE_ENV=production
+      - NVIDIA_API_KEY=${NVIDIA_API_KEY:-}
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
+      - SEARXNG_URL=http://searxng:8080
+      - CRAWL4AI_URL=http://crawl4ai:11235
+      - CRAWL4AI_API_TOKEN=${CRAWL4AI_API_TOKEN:-dev-change-me-crawl4ai-token}
+      - RESEARCH_EGRESS_PROXY_URL=http://egress-proxy:3128
+      - RESEARCH_CRAWL_REQUIRE_EGRESS_PROXY=true
+      - RESEARCH_DATABASE_PATH=/app/data/resagent.db
+      - RESEARCH_ACCESS_SECRET=${RESEARCH_ACCESS_SECRET}
+      - RESEARCH_DEV_ALLOW_UNAUTHENTICATED=false
+    networks:
+      - research_internal
+      - research_egress
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "1.50"
+          memory: 1536M
+
+networks:
+  research_internal:
+    driver: bridge
+    internal: true
+  research_egress:
+    driver: bridge
+
+volumes:
+  searxng_data:
+  resagent_db:

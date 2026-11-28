@@ -1,61 +1,116 @@
-import type { SearchOptions, SearchProvider, SearchResult } from "./types";
+import crypto from "node:crypto";
+import type {
+  ResearchSearchResult,
+  SearchOptions,
+  SearchProvider,
+  SearchResult,
+} from "../types";
+import { getEngineEnvConfig } from "../config";
+import { logWarn } from "../logger";
+import { searchSearxng } from "./search/searxng";
+import { extractDomain, normalizeUrl, stripHtmlEntities } from "./search/normalization";
+import { rankAndDeduplicateSearchResults } from "./search/ranking";
 
-const SEARCH_TIMEOUT_MS = 6000;
+const FALLBACK_SEARCH_TIMEOUT_MS = 6000;
 
-function extractDomain(url: string): string {
-  try {
-    return new URL(url).hostname.replace(/^www\./, "");
-  } catch {
-    return "";
-  }
-}
-
-function stripHtml(html: string): string {
-  return html
-    .replace(/<[^>]+>/g, " ")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;|&apos;/g, "'")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-async function searchWikipedia(
+async function searchArxiv(
   query: string,
   limit: number,
   signal?: AbortSignal
-): Promise<SearchResult[]> {
+): Promise<ResearchSearchResult[]> {
+  try {
+    const url = `https://export.arxiv.org/api/query?search_query=all:${encodeURIComponent(
+      query
+    )}&start=0&max_results=${limit}`;
+    const timeoutSignal = AbortSignal.timeout(FALLBACK_SEARCH_TIMEOUT_MS);
+    const res = await fetch(url, {
+      headers: { "User-Agent": "ResAgent/2.0 (https://ladestack.in)" },
+      signal:
+        signal && typeof AbortSignal.any === "function"
+          ? AbortSignal.any([timeoutSignal, signal])
+          : timeoutSignal,
+    });
+    if (!res.ok) return [];
+    const xml = await res.text();
+    const entries = xml.split("<entry>").slice(1);
+    const results: ResearchSearchResult[] = [];
+    const now = new Date().toISOString();
+
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
+      const idMatch = entry.match(/<id>([\s\S]*?)<\/id>/);
+      const titleMatch = entry.match(/<title>([\s\S]*?)<\/title>/);
+      const summaryMatch = entry.match(/<summary>([\s\S]*?)<\/summary>/);
+      const publishedMatch = entry.match(/<published>([\s\S]*?)<\/published>/);
+      if (idMatch && titleMatch) {
+        const entryUrl = idMatch[1].trim();
+        const canonicalUrl = normalizeUrl(entryUrl) || entryUrl;
+        results.push({
+          id: crypto.createHash("sha256").update(canonicalUrl).digest("hex").slice(0, 16),
+          title: stripHtmlEntities(titleMatch[1]),
+          url: entryUrl,
+          canonicalUrl,
+          snippet: summaryMatch ? stripHtmlEntities(summaryMatch[1]).slice(0, 500) : "",
+          domain: "arxiv.org",
+          engines: ["arxiv"],
+          query,
+          rank: i + 1,
+          discoveredAt: now,
+          publishedAt: publishedMatch ? publishedMatch[1].trim() : undefined,
+          sourceCategory: "academic",
+        });
+      }
+    }
+    return results.slice(0, limit);
+  } catch {
+    return [];
+  }
+}
+
+async function searchWikipediaFallback(
+  query: string,
+  limit: number,
+  signal?: AbortSignal
+): Promise<ResearchSearchResult[]> {
   try {
     const url = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
       query
     )}&srlimit=${limit}&utf8=&format=json`;
-    const timeoutSignal = AbortSignal.timeout(SEARCH_TIMEOUT_MS);
+    const timeoutSignal = AbortSignal.timeout(FALLBACK_SEARCH_TIMEOUT_MS);
     const res = await fetch(url, {
-      headers: { "User-Agent": "ResAgent/1.0 (https://ladestack.in)" },
-      signal: signal && typeof AbortSignal.any === "function"
-        ? AbortSignal.any([timeoutSignal, signal])
-        : timeoutSignal,
+      headers: { "User-Agent": "ResAgent/2.0 (https://ladestack.in)" },
+      signal:
+        signal && typeof AbortSignal.any === "function"
+          ? AbortSignal.any([timeoutSignal, signal])
+          : timeoutSignal,
     });
     if (!res.ok) return [];
     const data = await res.json();
     const items = (data?.query?.search ?? []) as Array<{
       title: string;
       snippet: string;
-      pageid: number;
+      timestamp?: string;
     }>;
+    const now = new Date().toISOString();
 
     return items.map((item, idx) => {
       const pageUrl = `https://en.wikipedia.org/wiki/${encodeURIComponent(
         item.title.replace(/\s+/g, "_")
       )}`;
+      const canonicalUrl = normalizeUrl(pageUrl) || pageUrl;
       return {
+        id: crypto.createHash("sha256").update(canonicalUrl).digest("hex").slice(0, 16),
         title: item.title,
         url: pageUrl,
-        snippet: stripHtml(item.snippet),
+        canonicalUrl,
+        snippet: stripHtmlEntities(item.snippet),
         domain: "en.wikipedia.org",
-        relevanceScore: Math.max(0.4, 0.92 - idx * 0.08),
+        engines: ["wikipedia"],
+        query,
+        rank: idx + 1,
+        discoveredAt: now,
+        publishedAt: item.timestamp,
+        sourceCategory: "reference",
       };
     });
   } catch {
@@ -63,60 +118,63 @@ async function searchWikipedia(
   }
 }
 
-async function searchDuckDuckGo(
+async function searchDuckDuckGoFallback(
   query: string,
   limit: number,
   signal?: AbortSignal
-): Promise<SearchResult[]> {
+): Promise<ResearchSearchResult[]> {
   try {
     const url = `https://api.duckduckgo.com/?q=${encodeURIComponent(
       query
     )}&format=json&no_html=1&skip_disambig=1`;
-    const timeoutSignal = AbortSignal.timeout(SEARCH_TIMEOUT_MS);
+    const timeoutSignal = AbortSignal.timeout(FALLBACK_SEARCH_TIMEOUT_MS);
     const res = await fetch(url, {
-      headers: { "User-Agent": "ResAgent/1.0" },
-      signal: signal && typeof AbortSignal.any === "function"
-        ? AbortSignal.any([timeoutSignal, signal])
-        : timeoutSignal,
+      headers: { "User-Agent": "ResAgent/2.0" },
+      signal:
+        signal && typeof AbortSignal.any === "function"
+          ? AbortSignal.any([timeoutSignal, signal])
+          : timeoutSignal,
     });
     if (!res.ok) return [];
     const data = await res.json();
-    const results: SearchResult[] = [];
+    const results: ResearchSearchResult[] = [];
+    const now = new Date().toISOString();
 
     if (data.AbstractText && data.AbstractURL) {
+      const canonicalUrl = normalizeUrl(data.AbstractURL) || data.AbstractURL;
       results.push({
+        id: crypto.createHash("sha256").update(canonicalUrl).digest("hex").slice(0, 16),
         title: data.Heading || query,
         url: data.AbstractURL,
+        canonicalUrl,
         snippet: String(data.AbstractText).slice(0, 320),
         domain: extractDomain(data.AbstractURL),
-        relevanceScore: 0.96,
+        engines: ["duckduckgo"],
+        query,
+        rank: 1,
+        discoveredAt: now,
+        sourceCategory: "reference",
       });
     }
 
     const related = Array.isArray(data.RelatedTopics) ? data.RelatedTopics : [];
     for (const item of related) {
       if (results.length >= limit) break;
-      if (item.FirstURL && item.Text) {
+      const target = item.FirstURL && item.Text ? item : null;
+      if (target) {
+        const canonicalUrl = normalizeUrl(target.FirstURL) || target.FirstURL;
         results.push({
-          title: String(item.Text).split(" - ")[0].slice(0, 90),
-          url: item.FirstURL,
-          snippet: String(item.Text).slice(0, 300),
-          domain: extractDomain(item.FirstURL),
-          relevanceScore: Math.max(0.4, 0.88 - results.length * 0.06),
+          id: crypto.createHash("sha256").update(canonicalUrl).digest("hex").slice(0, 16),
+          title: String(target.Text).split(" - ")[0].slice(0, 90),
+          url: target.FirstURL,
+          canonicalUrl,
+          snippet: String(target.Text).slice(0, 300),
+          domain: extractDomain(target.FirstURL),
+          engines: ["duckduckgo"],
+          query,
+          rank: results.length + 1,
+          discoveredAt: now,
         });
-      } else if (Array.isArray(item.Topics)) {
-        for (const sub of item.Topics) {
-          if (results.length >= limit) break;
-          if (sub.FirstURL && sub.Text) {
-            results.push({
-              title: String(sub.Text).split(" - ")[0].slice(0, 90),
-              url: sub.FirstURL,
-              snippet: String(sub.Text).slice(0, 300),
-              domain: extractDomain(sub.FirstURL),
-              relevanceScore: Math.max(0.4, 0.85 - results.length * 0.06),
-            });
-          }
-        }
       }
     }
 
@@ -126,100 +184,115 @@ async function searchDuckDuckGo(
   }
 }
 
-async function searchArxiv(
-  query: string,
-  limit: number,
+export interface DeepSearchExecutionOutcome {
+  results: ResearchSearchResult[];
+  provider: SearchProvider;
+  isDegradedFallback: boolean;
+  warnings: string[];
+}
+
+/**
+ * Primary Deep Research search transport.
+ * Uses SearXNG first, optionally augments with arXiv for academic/scientific queries,
+ * and falls back to explicit degraded mode ONLY when SearXNG is unreachable.
+ */
+export async function executeDeepSearch(
+  options: SearchOptions & { questionId?: string; includeArxiv?: boolean; fetchFn?: typeof fetch },
   signal?: AbortSignal
-): Promise<SearchResult[]> {
-  try {
-    const url = `https://export.arxiv.org/api/query?search_query=all:${encodeURIComponent(
-      query
-    )}&start=0&max_results=${limit}`;
-    const timeoutSignal = AbortSignal.timeout(SEARCH_TIMEOUT_MS);
-    const res = await fetch(url, {
-      headers: { "User-Agent": "ResAgent/1.0" },
-      signal: signal && typeof AbortSignal.any === "function"
-        ? AbortSignal.any([timeoutSignal, signal])
-        : timeoutSignal,
-    });
-    if (!res.ok) return [];
-    const xml = await res.text();
-
-    const entries = xml.split("<entry>").slice(1);
-    const results: SearchResult[] = [];
-    for (const entry of entries) {
-      const idMatch = entry.match(/<id>([\s\S]*?)<\/id>/);
-      const titleMatch = entry.match(/<title>([\s\S]*?)<\/title>/);
-      const summaryMatch = entry.match(/<summary>([\s\S]*?)<\/summary>/);
-      if (idMatch && titleMatch) {
-        const entryUrl = idMatch[1].trim();
-        results.push({
-          title: stripHtml(titleMatch[1]),
-          url: entryUrl,
-          snippet: summaryMatch ? stripHtml(summaryMatch[1]).slice(0, 320) : "",
-          domain: "arxiv.org",
-          relevanceScore: Math.max(0.5, 0.9 - results.length * 0.07),
-        });
-      }
-    }
-    return results.slice(0, limit);
-  } catch {
-    return [];
+): Promise<DeepSearchExecutionOutcome> {
+  const env = getEngineEnvConfig();
+  if (options.mode === "corpus" || options.maxResults <= 0 || !env.enableWeb) {
+    return {
+      results: [],
+      provider: "none",
+      isDegradedFallback: false,
+      warnings: [],
+    };
   }
+
+  const effectiveQuery = options.searchTerms?.[0] || options.query;
+  const warnings: string[] = [];
+  let searxResults: ResearchSearchResult[] = [];
+  let searxFailed = false;
+
+  try {
+    const res = await searchSearxng({
+      query: effectiveQuery,
+      categories: options.categories,
+      language: options.language,
+      freshness: options.freshness,
+      includeDomains: options.includeDomains,
+      excludeDomains: options.excludeDomains,
+      maxResults: options.maxResults,
+      questionId: options.questionId,
+      signal,
+      fetchFn: options.fetchFn,
+    });
+    searxResults = res.results;
+  } catch (err) {
+    searxFailed = true;
+    const msg = err instanceof Error ? err.message : String(err);
+    warnings.push(`SearXNG unavailable (${msg}); using explicit degraded snippet fallback.`);
+    logWarn("Falling back from SearXNG to degraded search", { error: msg });
+  }
+
+  let arxivResults: ResearchSearchResult[] = [];
+  if (options.includeArxiv && !options.fetchFn) {
+    arxivResults = await searchArxiv(effectiveQuery, 4, signal);
+  }
+
+  if (!searxFailed) {
+    const merged = rankAndDeduplicateSearchResults([...searxResults, ...arxivResults], {
+      query: effectiveQuery,
+      freshnessRequired: Boolean(options.freshness),
+    });
+    return {
+      results: merged.slice(0, options.maxResults),
+      provider: "searxng",
+      isDegradedFallback: false,
+      warnings,
+    };
+  }
+
+  // Degraded snippet-only fallback (never masked as full deep search)
+  const [wiki, ddg] = await Promise.all([
+    searchWikipediaFallback(effectiveQuery, Math.ceil(options.maxResults / 2), signal),
+    searchDuckDuckGoFallback(effectiveQuery, Math.ceil(options.maxResults / 2), signal),
+  ]);
+
+  const fallbackMerged = rankAndDeduplicateSearchResults(
+    [...ddg, ...wiki, ...arxivResults],
+    { query: effectiveQuery, freshnessRequired: Boolean(options.freshness) }
+  );
+
+  const fallbackProvider: SearchProvider =
+    ddg.length > 0 ? "duckduckgo" : wiki.length > 0 ? "wikipedia" : arxivResults.length > 0 ? "arxiv" : "none";
+
+  return {
+    results: fallbackMerged.slice(0, options.maxResults),
+    provider: fallbackProvider,
+    isDegradedFallback: true,
+    warnings,
+  };
 }
 
+/**
+ * Legacy compatibility wrapper preserved for existing callers.
+ */
 export async function searchWeb(
   options: SearchOptions,
   signal?: AbortSignal
-): Promise<{ results: SearchResult[]; provider: SearchProvider }> {
-  const { query, mode, maxResults, searchTerms = [] } = options;
-  if (mode === "corpus" || maxResults <= 0) {
-    return { results: [], provider: "none" };
-  }
-
-  const effectiveQuery = searchTerms[0] || query;
-  const tasks: Promise<{ provider: SearchProvider; results: SearchResult[] }>[] = [
-    searchDuckDuckGo(effectiveQuery, Math.ceil(maxResults / 2), signal).then((results) => ({
-      provider: "duckduckgo" as const,
-      results,
-    })),
-    searchWikipedia(effectiveQuery, Math.ceil(maxResults / 2), signal).then((results) => ({
-      provider: "wikipedia" as const,
-      results,
-    })),
-  ];
-
-  if (mode === "deep" || mode === "pro") {
-    tasks.push(
-      searchArxiv(effectiveQuery, 3, signal).then((results) => ({
-        provider: "arxiv" as const,
-        results,
-      }))
-    );
-  }
-
-  const settled = await Promise.allSettled(tasks);
-  const seenUrls = new Set<string>();
-  const combined: SearchResult[] = [];
-  let primaryProvider: SearchProvider = "none";
-
-  for (const outcome of settled) {
-    if (outcome.status !== "fulfilled") continue;
-    if (outcome.value.results.length > 0 && primaryProvider === "none") {
-      primaryProvider = outcome.value.provider;
-    }
-    for (const item of outcome.value.results) {
-      const normalized = item.url.toLowerCase().replace(/\/+$/, "");
-      if (!normalized || seenUrls.has(normalized)) continue;
-      seenUrls.add(normalized);
-      combined.push(item);
-      if (combined.length >= maxResults) break;
-    }
-    if (combined.length >= maxResults) break;
-  }
-
+): Promise<{ results: SearchResult[]; provider: SearchProvider; isDegradedFallback?: boolean }> {
+  const outcome = await executeDeepSearch(options, signal);
   return {
-    results: combined,
-    provider: primaryProvider,
+    results: outcome.results.map((r) => ({
+      title: r.title,
+      url: r.url,
+      snippet: r.snippet,
+      domain: r.domain,
+      relevanceScore: r.relevanceScore ?? 0.5,
+    })),
+    provider: outcome.provider,
+    isDegradedFallback: outcome.isDegradedFallback,
   };
 }

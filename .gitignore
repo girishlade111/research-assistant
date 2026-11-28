@@ -37,6 +37,13 @@ yarn-error.log*
 # vercel
 .vercel
 
+# local research database & runtime data
+/data
+/.data
+*.db
+*.db-wal
+*.db-shm
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts
