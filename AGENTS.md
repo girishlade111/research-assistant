@@ -4,42 +4,21 @@
 This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` before writing any code. Heed deprecation notices.
 <!-- END:nextjs-agent-rules -->
 
-# 🤖 Agent Fleet Operations
+# ResAgent Deep Research Architecture Manifest
 
-This manifesto defines the roles and orchestration rules for the ResAgent multi-agent system.
+This document reflects the actual implemented ResAgent research engine.
 
-## 🛰️ Agent Registry
+## Implemented Pipeline Stages
 
-| Agent | Purpose | Primary Model |
-| :--- | :--- | :--- |
-| **Query Intelligence** | Refines and enhances raw user prompts. | `kimi-k2-thinking` |
-| **Web Search** | Concurrent real-time data retrieval. | `dracarys-70b` |
-| **Strategic Analysis** | Pattern recognition and correlation analysis. | `nemotron-3-super` |
-| **Fact-Check** | Automated verification of claims vs sources. | `mistral-large-3` |
-| **Coding** | Specialized technical snippet generation. | `qwen3-coder-480b` |
-| **Summary** | High-speed overview generation. | `minimax-m2.7` |
-| **Report** | Final markdown assembly and quality control. | `kimi-k2-thinking` |
+1. **Intent & Planning** (`lib/engine/research/intent.ts`, `lib/engine/research/planner.ts`): Deterministic intent classification + optional low-cost AI enrichment + Zod-validated sub-question decomposition with deterministic fallback.
+2. **Search Discovery** (`lib/engine/search/searxng.ts`, `lib/engine/search-router.ts`): Self-hosted SearXNG JSON metasearch with URL canonicalization, deduplication, and multi-signal deterministic ranking (`lib/engine/search/ranking.ts`). Explicit degraded fallback exists if SearXNG is unreachable.
+3. **Webpage Crawling** (`lib/engine/fetch/crawl4ai.ts`, `lib/engine/fetch/url-security.ts`): Self-hosted Crawl4AI `/crawl` integration gated by SSRF validation, DNS rebinding protection, `robots.txt` compliance, per-domain rate limits, and network-level Squid egress policy (`compose.yml`).
+4. **Evidence & Claims** (`lib/engine/extract/evidence.ts`, `lib/engine/extract/claims.ts`): Passage chunking, structured quote extraction, deterministic quote containment checks, claim deduplication, and source independence tracking.
+5. **3-Layer Verification & Contradictions** (`lib/engine/verify/*`): Layer 1 structural integrity, Layer 2 quote/unit containment, Layer 3 bounded semantic verification, categorical credibility assessment, and cross-claim contradiction detection.
+6. **Bounded Iteration & Grounded Synthesis** (`lib/engine/research/coverage.ts`, `lib/engine/report/writer.ts`): Deterministic stopping rules, budget enforcement (`lib/engine/budget/tracker.ts`), programmatic bibliography, and post-generation citation validation.
 
-## 🧬 Orchestration Logic
+## Persistence & Runtime Topology
 
-The system follows a three-phase execution model managed by `orchestrator.ts`:
-
-1.  **Intelligence Phase**: Intent classification and query expansion.
-2.  **Retrieval Phase**: Concurrent web search and local file parsing (PDF/OCR).
-3.  **Synthesis Phase**: Parallel heavy-lifting (Analysis, Coding, Fact-Check) followed by a sequential Report synthesis.
-
-## 🛡️ Reliability & Fallbacks
-
-- **Chain of Command**: If an NVIDIA NIM model fails, the system automatically shifts to an equivalent **OpenRouter** fallback (optimized for free-tier resiliency).
-- **Concurrency**: Agents in Phase 3 run in parallel using `Promise.all` to minimize time-to-first-token (TTFT).
-- **Context Grounding**: All agents must receive the `AgentContext` which includes search results and user-uploaded files.
-
-## 📏 Token Governance
-
-| Rule | Limit |
-| :--- | :--- |
-| **System Context** | 32,768 Tokens |
-| **Max Report** | 16,384 Tokens |
-| **Per-Agent Cap** | 8,192 Tokens |
-
-*Tokens are managed to ensure report density without sacrificing analytical depth.*
+- **Database**: SQLite via `node:sqlite` behind `ResearchRepository` (`lib/engine/run/store.ts`).
+- **Worker**: Long-lived Node.js background worker (`lib/engine/run/worker.ts`) with lease ownership, checkpoints, cooperative cancellation, and `Last-Event-ID` SSE replay (`lib/engine/run/events.ts`).
+- **Deployment Requirement**: Requires a long-lived Node.js server (not short-timeout serverless functions) when running multi-minute background research jobs.

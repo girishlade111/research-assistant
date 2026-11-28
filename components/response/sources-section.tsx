@@ -2,17 +2,18 @@
 
 import { useState } from "react";
 import { ChevronDown, Globe } from "lucide-react";
-import { SourceCard, type Source } from "./source-card";
+import { SourceCard } from "./source-card";
 import { SourceModal } from "./source-modal";
 import { cn } from "@/lib/utils";
+import type { ResearchSource } from "@/lib/engine/types";
 
 interface SourcesSectionProps {
-  sources: Source[];
+  sources: ResearchSource[];
 }
 
 export function SourcesSection({ sources }: SourcesSectionProps) {
   const [isOpen, setIsOpen] = useState(false);
-  const [selectedSource, setSelectedSource] = useState<Source | null>(null);
+  const [selectedSource, setSelectedSource] = useState<ResearchSource | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
 
   if (sources.length === 0) return null;

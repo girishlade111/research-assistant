@@ -1,17 +1,12 @@
 "use client";
 
 import { ArrowUpRight } from "lucide-react";
+import type { ResearchSource } from "@/lib/engine/types";
 
-export interface Source {
-  id: string;
-  title: string;
-  snippet: string;
-  url: string;
-  domain: string;
-}
+export type Source = ResearchSource;
 
 interface SourceCardProps {
-  source: Source;
+  source: ResearchSource;
   index: number;
   onClick: () => void;
 }

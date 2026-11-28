@@ -3,6 +3,7 @@ import type { ResearchResult, ResearchSource, SearchResult, ResponseSection } fr
 function convertSources(searchResults: SearchResult[]): ResearchSource[] {
   return searchResults.map((r, i) => ({
     id: String(i + 1),
+    citationKey: `S${i + 1}`,
     title: r.title,
     snippet: r.snippet,
     url: r.url,
@@ -67,6 +68,18 @@ export function toResponseSections(result: ResearchResult): ResponseSection[] {
 
 export function toExportMarkdown(result: ResearchResult): string {
   const lines: string[] = [];
+  const generatedDate = result.metadata.generatedAt
+    ? result.metadata.generatedAt.slice(0, 10)
+    : new Date().toISOString().slice(0, 10);
+
+  if (result.metadata.query) {
+    lines.push(`# Research Report: ${result.metadata.query}`, "");
+  }
+  lines.push(`*Date: ${generatedDate}*`, "");
+
+  if (result.metadata.partialReason) {
+    lines.push(`> **Partial Research Notice:** ${result.metadata.partialReason}`, "");
+  }
 
   if (result.overview) {
     lines.push(result.overview, "");
@@ -96,16 +109,28 @@ export function toExportMarkdown(result: ResearchResult): string {
     lines.push("## Conclusion", "", result.conclusion, "");
   }
 
-  if (result.references.length > 0) {
+  if (result.metadata.limitations && result.metadata.limitations.length > 0 && !/##\s+Research Limitations/i.test(result.overview)) {
+    lines.push("## Research Limitations", "");
+    result.metadata.limitations.forEach((lim) => lines.push(`- ${lim}`));
+    lines.push("");
+  }
+
+  if (result.references.length > 0 && !/##\s+Verified Sources/i.test(result.overview)) {
     lines.push("## Sources", "");
-    result.references.forEach((ref) => {
-      lines.push(`${ref.id}. [${ref.title}](${ref.url}) (${ref.domain})`);
+    result.references.forEach((ref, idx) => {
+      const metaParts: string[] = [];
+      if (ref.domain) metaParts.push(ref.domain);
+      if (ref.publishedAt) metaParts.push(`published: ${ref.publishedAt}`);
+      if (ref.fetchedAt) metaParts.push(`retrieved: ${ref.fetchedAt.slice(0, 10)}`);
+      if (ref.credibilityLabel) metaParts.push(ref.credibilityLabel.replace(/_/g, " "));
+      const suffix = metaParts.length > 0 ? ` (${metaParts.join(" | ")})` : "";
+      lines.push(`${idx + 1}. [${ref.title}](${ref.url})${suffix}`);
     });
     lines.push("");
   }
 
   if (result.metadata.steps && result.metadata.steps.length > 0) {
-    lines.push("---", "### Agent Steps", "");
+    lines.push("---", "### Research Stages", "");
     result.metadata.steps.forEach((step) => {
       const label = step.status.toUpperCase();
       const time = step.durationMs ? ` (${(step.durationMs / 1000).toFixed(1)}s)` : "";

@@ -4,9 +4,9 @@ import type {
   SearchOptions,
   SearchProvider,
   SearchResult,
-} from "../types";
-import { getEngineEnvConfig } from "../config";
-import { logWarn } from "../logger";
+} from "./types";
+import { getEngineEnvConfig } from "./config";
+import { logWarn } from "./logger";
 import { searchSearxng } from "./search/searxng";
 import { extractDomain, normalizeUrl, stripHtmlEntities } from "./search/normalization";
 import { rankAndDeduplicateSearchResults } from "./search/ranking";

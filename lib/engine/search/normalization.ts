@@ -32,7 +32,7 @@ export function normalizeUrl(rawUrl: string): string {
       return "";
     }
     parsed.hash = "";
-    parsed.hostname = parsed.hostname.toLowerCase();
+    parsed.hostname = parsed.hostname.toLowerCase().replace(/^www\./, "");
 
     // Remove default ports
     if (

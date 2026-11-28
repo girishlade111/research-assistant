@@ -29,6 +29,7 @@ import type { ParsedFile } from "@/lib/engine/file-parser";
 async function readStream(
   response: Response,
   callbacks: {
+    onResearchCreated?: (payload: { researchId: string }) => void;
     onStatus: (message: string) => void;
     onStep: (step: AgentStepEvent) => void;
     onToken: (text: string) => void;
@@ -36,6 +37,7 @@ async function readStream(
     onError: (message: string) => void;
     onDone: () => void;
     onWorkflowMode: (event: { mode: WorkflowMode; autoSwitched?: boolean; reason?: string }) => void;
+    onSeq?: (seq: number) => void;
   }
 ) {
   const reader = response.body?.getReader();
@@ -44,6 +46,7 @@ async function readStream(
   const decoder = new TextDecoder();
   let buffer = "";
   let currentEvent = "";
+  let currentId = 0;
 
   try {
     while (true) {
@@ -58,9 +61,20 @@ async function readStream(
         const line = rawLine.trimEnd();
         if (!line) {
           currentEvent = "";
+          currentId = 0;
           continue;
         }
-        if (line.startsWith("event:")) {
+        if (line.startsWith(":")) {
+          // Heartbeat comment
+          continue;
+        }
+        if (line.startsWith("id:")) {
+          const seq = Number.parseInt(line.slice(3).trim(), 10);
+          if (Number.isFinite(seq) && seq > 0) {
+            currentId = seq;
+            callbacks.onSeq?.(seq);
+          }
+        } else if (line.startsWith("event:")) {
           currentEvent = line.slice(6).trim();
         } else if (line.startsWith("data:")) {
           const data = line.slice(5).trim();
@@ -68,11 +82,36 @@ async function readStream(
           try {
             const parsed = JSON.parse(data);
             switch (currentEvent) {
+              case "research_created":
+                if (parsed?.researchId) callbacks.onResearchCreated?.(parsed);
+                break;
               case "status":
                 callbacks.onStatus(parsed.message ?? "");
                 break;
               case "step":
                 callbacks.onStep(parsed as AgentStepEvent);
+                break;
+              case "query_started":
+                callbacks.onStatus(`Searching: "${parsed.query ?? ""}"`);
+                break;
+              case "source_crawling":
+                callbacks.onStatus(`Reading source: ${parsed.domain ?? ""}`);
+                break;
+              case "evidence_extracted":
+                callbacks.onStatus(`Extracted ${parsed.totalEvidence ?? 0} verified quote(s)...`);
+                break;
+              case "verification_completed":
+                callbacks.onStatus(
+                  `Verified ${parsed.claimsSupported ?? 0}/${parsed.claimsTotal ?? 0} claim(s)...`
+                );
+                break;
+              case "research_partial":
+                if (parsed?.result) {
+                  callbacks.onResult(parsed.result as ResearchResult);
+                }
+                break;
+              case "research_cancelled":
+                callbacks.onStatus("Research cancelled.");
                 break;
               case "token":
                 callbacks.onToken(parsed.text ?? "");
@@ -93,6 +132,7 @@ async function readStream(
           } catch {
             // skip malformed JSON
           }
+          void currentId;
         }
       }
     }
@@ -366,6 +406,9 @@ export default function HomePage() {
     getHistory,
     deleteHistoryItem,
     clearHistory,
+    saveActiveRun,
+    getActiveRun,
+    clearActiveRun,
   } = useResearchCache();
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -377,6 +420,33 @@ export default function HomePage() {
 
   useEffect(() => {
     setHistory(getHistory());
+    // Also hydrate persisted server history for current session
+    fetch("/api/research/history")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!data?.runs || !Array.isArray(data.runs)) return;
+        const local = getHistory();
+        const existingQueries = new Set(local.map((h) => h.query.toLowerCase()));
+        const merged = [...local];
+        for (const r of data.runs) {
+          if (!existingQueries.has(String(r.query).toLowerCase())) {
+            merged.push({
+              id: r.id,
+              researchId: r.id,
+              query: r.query,
+              workflowMode: r.workflowMode,
+              mode: r.mode,
+              timestamp: Date.parse(r.createdAt) || Date.now(),
+              model: r.selectedModel,
+              cacheKey: "",
+              status: r.state,
+            });
+          }
+        }
+        merged.sort((a, b) => b.timestamp - a.timestamp);
+        setHistory(merged);
+      })
+      .catch(() => {});
   }, [getHistory]);
 
   // ── Composer & Agent State ───────────────────────────────────
@@ -388,6 +458,7 @@ export default function HomePage() {
 
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const abortRef = useRef<AbortController | null>(null);
+  const activeResearchIdRef = useRef<string | null>(null);
   const scrollAnchorRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const isNearBottomRef = useRef(true);
@@ -432,6 +503,14 @@ export default function HomePage() {
   );
 
   const handleStop = useCallback(() => {
+    const activeId = activeResearchIdRef.current;
+    if (activeId) {
+      fetch(`/api/research/${encodeURIComponent(activeId)}/cancel`, {
+        method: "POST",
+      }).catch(() => {});
+      activeResearchIdRef.current = null;
+    }
+    clearActiveRun();
     abortRef.current?.abort();
     abortRef.current = null;
     updateLastAssistant((msg) => ({
@@ -444,24 +523,38 @@ export default function HomePage() {
           : msg.sections,
       streamingText: "",
     }));
-  }, [updateLastAssistant]);
+  }, [updateLastAssistant, clearActiveRun]);
 
   const handleNewThread = useCallback(() => {
+    activeResearchIdRef.current = null;
+    clearActiveRun();
     abortRef.current?.abort();
     abortRef.current = null;
     setMessages([]);
     setQuery("");
-  }, []);
+  }, [clearActiveRun]);
 
   const handleSelectHistory = useCallback(
-    (entry: HistoryEntry) => {
+    async (entry: HistoryEntry) => {
       abortRef.current?.abort();
       abortRef.current = null;
 
       setWorkflowMode(entry.workflowMode);
-      const cached =
+      let cached =
         (entry.cacheKey ? getCachedByKey(entry.cacheKey) : null) ??
         getCached(entry.query, entry.workflowMode, entry.mode, entry.model);
+
+      if (!cached && entry.researchId) {
+        try {
+          const res = await fetch(`/api/research/${encodeURIComponent(entry.researchId)}/report`);
+          if (res.ok) {
+            const data = await res.json();
+            if (data?.report) cached = data.report as ResearchResult;
+          }
+        } catch {
+          // ignore network error
+        }
+      }
 
       if (cached) {
         const userMsg: ChatMessage = {
@@ -481,6 +574,7 @@ export default function HomePage() {
           error: null,
         };
         const assistantMsg = createAssistantMessage({
+          researchId: entry.researchId,
           fullResult: cached,
           sections: toResponseSections(cached),
           sources: cached.sources,
@@ -499,6 +593,116 @@ export default function HomePage() {
     },
     [getCached, getCachedByKey]
   );
+
+  // Reconnect to any in-flight research run after a page reload
+  useEffect(() => {
+    const pending = getActiveRun();
+    if (!pending) return;
+
+    const userMsg: ChatMessage = {
+      id: generateId(),
+      role: "user",
+      timestamp: pending.startedAt,
+      query: pending.query,
+      sections: [],
+      sources: [],
+      fullResult: null,
+      streamingText: "",
+      steps: [],
+      showSteps: false,
+      statusMessage: null,
+      isStreaming: false,
+      isLoading: false,
+      error: null,
+    };
+    const assistantMsg = createAssistantMessage({
+      researchId: pending.researchId,
+      showSteps: true,
+      statusMessage: "Reconnecting to active research...",
+    });
+    setMessages([userMsg, assistantMsg]);
+    activeResearchIdRef.current = pending.researchId;
+
+    const abort = new AbortController();
+    abortRef.current = abort;
+
+    fetch(`/api/research/${encodeURIComponent(pending.researchId)}/stream`, {
+      signal: abort.signal,
+    })
+      .then(async (res) => {
+        if (!res.ok) {
+          clearActiveRun();
+          return;
+        }
+        await readStream(res, {
+          onStatus: (message) => {
+            if (message) updateLastAssistant(() => ({ statusMessage: message }));
+          },
+          onStep: (step) => {
+            updateLastAssistant((msg) => {
+              const existingIdx = msg.steps.findIndex((s) => s.id === step.id);
+              const nextSteps = [...msg.steps];
+              if (existingIdx >= 0) nextSteps[existingIdx] = step;
+              else nextSteps.push(step);
+              return { steps: nextSteps };
+            });
+          },
+          onWorkflowMode: ({ mode: nextMode }) => setWorkflowMode(nextMode),
+          onToken: (text) => {
+            updateLastAssistant((msg) => ({
+              streamingText: msg.streamingText + text,
+              statusMessage: null,
+            }));
+          },
+          onResult: (result) => {
+            clearActiveRun();
+            activeResearchIdRef.current = null;
+            setCached(
+              pending.query,
+              result.metadata.workflowMode ?? pending.workflowMode,
+              pending.mode,
+              pending.model,
+              result
+            );
+            updateLastAssistant(() => ({
+              streamingText: "",
+              fullResult: result,
+              sections: toResponseSections(result),
+              sources: result.sources,
+              steps: result.metadata.steps ?? [],
+              statusMessage: null,
+            }));
+            setHistory(getHistory());
+          },
+          onError: (message) => {
+            clearActiveRun();
+            updateLastAssistant(() => ({
+              error: message,
+              isLoading: false,
+              isStreaming: false,
+              statusMessage: null,
+            }));
+          },
+          onDone: () => {
+            clearActiveRun();
+            activeResearchIdRef.current = null;
+            updateLastAssistant((msg) => ({
+              isLoading: false,
+              isStreaming: false,
+              statusMessage: null,
+              showSteps: false,
+              sections:
+                msg.sections.length === 0 && msg.streamingText
+                  ? [{ type: "paragraph", content: msg.streamingText }]
+                  : msg.sections,
+            }));
+          },
+        });
+      })
+      .catch(() => {
+        // ignore abort on unmount
+      });
+  }, [getActiveRun, clearActiveRun, setCached, getHistory, updateLastAssistant]);
 
   const toggleSteps = useCallback((messageId: string) => {
     setMessages((prev) =>
@@ -608,6 +812,18 @@ export default function HomePage() {
         }));
 
         await readStream(res, {
+          onResearchCreated: ({ researchId }) => {
+            activeResearchIdRef.current = researchId;
+            saveActiveRun({
+              researchId,
+              query: currentQuery,
+              workflowMode: activeWorkflow,
+              mode,
+              model: selectedModel,
+              startedAt: Date.now(),
+            });
+            updateLastAssistant(() => ({ researchId }));
+          },
           onStatus: (message) => {
             if (message) {
               updateLastAssistant(() => ({ statusMessage: message }));
@@ -635,6 +851,8 @@ export default function HomePage() {
             }));
           },
           onResult: (result) => {
+            clearActiveRun();
+            activeResearchIdRef.current = null;
             const sections = toResponseSections(result);
             setCached(
               currentQuery,
@@ -654,6 +872,8 @@ export default function HomePage() {
             setHistory(getHistory());
           },
           onError: (message) => {
+            clearActiveRun();
+            activeResearchIdRef.current = null;
             updateLastAssistant(() => ({
               error: message,
               isLoading: false,
@@ -662,6 +882,8 @@ export default function HomePage() {
             }));
           },
           onDone: () => {
+            clearActiveRun();
+            activeResearchIdRef.current = null;
             updateLastAssistant((msg) => ({
               isLoading: false,
               isStreaming: false,
@@ -704,6 +926,8 @@ export default function HomePage() {
       getCached,
       setCached,
       getHistory,
+      saveActiveRun,
+      clearActiveRun,
       updateLastAssistant,
     ]
   );

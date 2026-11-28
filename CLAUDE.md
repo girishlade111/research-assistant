@@ -1,41 +1,32 @@
 # CLAUDE.md — Project Guide
 
-## 🚀 Environment & Commands
+## Environment & Commands
 - **Install**: `npm install`
-- **Dev**: `npm run dev` (Runs on [localhost:3000](http://localhost:3000))
-- **Build**: `npm run build`
+- **Dev**: `npm run dev` (Runs on `http://localhost:3000`)
+- **Typecheck**: `npm run typecheck`
 - **Lint**: `npm run lint`
+- **Test**: `npm test` (Vitest)
+- **Build**: `npm run build` (Next.js standalone production build)
+- **Infrastructure**: `docker compose up -d` (SearXNG + Crawl4AI + Squid Egress Proxy)
 
-## 🛠️ Technology Stack
-- **Framework**: Next.js 16.2.4 (App Router)
-- **Library**: React 19.2.4
-- **Styling**: Tailwind CSS 4.0 + `tw-animate-css`
-- **Logic Engine**: Multi-Agent Orchestration (Custom SSE Engine)
-- **Providers**: NVIDIA NIM (Primary), OpenRouter (Fallback)
+## Technology Stack
+- **Framework**: Next.js 16.2.4 (App Router, Node.js runtime)
+- **Library**: React 19.2.4, TypeScript 5.x, Zod 4
+- **Styling**: Tailwind CSS 4.0 + Base UI + Framer Motion
+- **Search**: Self-hosted SearXNG (`lib/engine/search/searxng.ts`)
+- **Crawling**: Self-hosted Crawl4AI (`lib/engine/fetch/crawl4ai.ts`) + Squid egress proxy
+- **Storage**: SQLite via built-in `node:sqlite` (`lib/engine/run/store.ts`) behind `ResearchRepository`
+- **AI Providers**: NVIDIA NIM (`lib/engine/providers/nvidia.ts`), OpenRouter (`lib/engine/providers/openrouter.ts`)
 
-## 📁 Key File Paths
-- **Orchestration**: `lib/engine/orchestrator.ts`
-- **Agents**: `lib/engine/agents/*.ts`
-- **Research API**: `app/api/research/route.ts`
-- **Design Tokens**: `app/globals.css`
+## Key File Paths
+- **Orchestrator**: `lib/engine/orchestrator.ts` (deterministic state machine)
+- **Worker & Jobs**: `lib/engine/run/worker.ts`, `lib/engine/run/store.ts`, `lib/engine/run/events.ts`
+- **Security**: `lib/engine/fetch/url-security.ts`, `lib/engine/security/access.ts`, `lib/engine/security/prompt-defense.ts`
+- **Verification**: `lib/engine/verify/citations.ts`, `lib/engine/verify/semantic-support.ts`, `lib/engine/verify/contradictions.ts`
+- **Research API**: `app/api/research/route.ts`, `app/api/research/[id]/*`, `app/api/health/route.ts`
 
-## 📝 Code Style & Patterns
-- **Types**: Always use TypeScript. Types are defined in `lib/engine/types.ts`.
-- **Components**: Follow the `components/` feature-based structure. Use shadcn/ui and Radix.
-- **Agents**: Extend `BaseAgent` or follow the functional runner pattern in `lib/engine/agents/`.
-- **Styling**: Use Tailwind 4 class utilities. Prefer glassmorphism (`.glass`, `.glass-card`) for UI elements.
-- **Streaming**: All research logic must support SSE streaming (using `StreamCallback`).
-
-## 🛡️ Best Practices
-- **Error Handling**: Use `lib/engine/errors.ts` for classifying and displaying user-facing errors.
-- **Retries**: Follow `RETRY_CONFIG` (1 max retry, prefer fallback chain).
-- **Tokens**: Monitor `TOKEN_LIMITS` strictly to avoid context blowout.
-- **Testing**: Write unit tests for all agents and orchestration logic.
-- **Documentation**: Document all public functions and types.
-- **Performance**: Optimize for speed and efficiency. Use caching where appropriate.
-
-- **Security**: Follow security best practices. Use environment variables for sensitive information.
-
-- **Accessibility**: Follow accessibility best practices. Use semantic HTML and ARIA labels where appropriate.
-
-- **Code Quality**: Write clean, maintainable code. Follow the SOLID principles. Use design patterns where appropriate.
+## Engineering Rules
+- Preserve existing frontend layout, styling, and 4-step visual timeline (`understand`, `search`, `analyze`, `synthesize`).
+- Never fabricate citations, quotes, URLs, token counts, or test results.
+- Keep `RESEARCH_CRAWL_REQUIRE_EGRESS_PROXY=true` and `RESEARCH_ACCESS_SECRET` configured in production.
+- Do not deploy long-running background workers into short-timeout serverless environments.

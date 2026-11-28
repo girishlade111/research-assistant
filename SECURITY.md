@@ -1,43 +1,28 @@
 # Security Policy
 
-## 🛡️ Commitment to Security
-At **ResAgent**, we take the security of our multi-agent orchestration engine and user data seriously. This policy outlines our supported versions and the process for reporting security vulnerabilities.
+## Commitment to Security
+ResAgent enforces defense-in-depth across URL crawling, prompt handling, API access control, and persistent storage.
 
-## 📦 Supported Versions
-We provide security updates for the following versions:
+## Supported Versions
+| Version | Supported |
+| --- | --- |
+| 0.2.x | Yes |
+| < 0.2 | No |
 
-| Version | Supported          |
-| ------- | ------------------ |
-| 0.1.x   | :white_check_mark: |
-| < 0.1   | :x:                |
+## Reporting a Vulnerability
+Please do not open public issues for security vulnerabilities. Contact: `girishlade@ladestack.in` with subject `SECURITY VULNERABILITY - [Short Description]`.
 
-## 🚨 Reporting a Vulnerability
-If you discover a potential security vulnerability in this project, please **do not open a public issue**. Instead, follow the process below:
-
-1.  **Direct Contact:** Send an email to [girishlade@ladestack.in](mailto:girishlade@ladestack.in) with the subject line `SECURITY VULNERABILITY - [Short Description]`.
-2.  **Details Required:** Include a detailed description of the vulnerability, steps to reproduce, and the potential impact.
-3.  **Response Timeline:** You can expect an initial acknowledgment within **48 hours**. We will provide regular updates every **3-5 days** until the issue is resolved.
-4.  **Disclosure:** We follow a responsible disclosure policy. We ask that you give us reasonable time to fix the issue before making any information public.
-
-## 🔑 API Security & Key Management
-ResAgent relies on external AI providers (NVIDIA NIM, OpenRouter, Perplexity). To maintain a secure environment:
-
-*   **Environment Variables:** Never hardcode API keys. Always use `.env.local` or secure CI/CD secrets.
-*   **Leak Prevention:** The `.gitignore` file is configured to exclude environment files. If you accidentally commit a key, **revoke it immediately**.
-*   **Secret Masking:** Our logs and SSE streams are designed to never leak raw API keys or sensitive user credentials.
-
-## 🔒 Data Privacy
-*   **Local Processing:** Document parsing (PDF, DOCX, OCR) is performed locally or via WebAssembly (WASM) where possible to minimize data transit.
-*   **No Persistence:** By default, ResAgent does not store your uploaded documents or search history unless you have explicitly configured a persistent database (Supabase/Redis).
-
-## 🛠️ Security Best Practices for Developers
-*   Keep dependencies updated via `npm update`.
-*   Run `npm audit` regularly to identify and patch vulnerable packages.
-*   Ensure that all input is sanitized before being passed to LLM prompts to prevent prompt injection attacks.
-
----
-
-### **Maintainer**
-**Girish Lade**  
-*UI/UX Developer & AI Systems Engineer*  
-[LinkedIn](https://www.linkedin.com/in/girish-lade-075bba201/) | [Website](https://ladestack.in)
+## Implemented Security Controls
+- **SSRF & Crawler Egress Enforcement**:
+  - `lib/engine/fetch/url-security.ts` rejects non-HTTP(S) schemes, URL credentials, non-80/443 ports, numeric/hex/octal hostnames, loopback, RFC1918, CGNAT, link-local/cloud metadata (`169.254.169.254`, `metadata.google.internal`), multicast, and unsafe IPv6 / IPv4-mapped IPv6 addresses, including DNS rebinding checks and redirect target validation.
+  - `compose.yml` isolates `crawl4ai` on `research_internal` (`internal: true`) and routes all outbound crawler traffic through `egress-proxy` (`infrastructure/security/crawler-egress-policy/squid.conf`).
+  - Application-layer crawling fails closed when `RESEARCH_CRAWL_REQUIRE_EGRESS_PROXY=true` and no egress proxy is configured.
+- **Prompt Injection Defense**:
+  - Retrieved webpages and uploaded documents are wrapped in `<untrusted_source_content trust="untrusted">` envelopes (`lib/engine/security/prompt-defense.ts`), control characters and override directives are neutralized, and LLMs have no arbitrary tool execution access.
+  - Output Markdown is sanitized (`sanitizeMarkdown`) to strip executable HTML and `javascript:`/`data:` links.
+- **Access Control & Rate Limiting**:
+  - Production mode (`NODE_ENV=production`) fails closed if `RESEARCH_ACCESS_SECRET` is not set.
+  - Sessions are scoped via HMAC-SHA256 signed `HttpOnly; SameSite=Lax` cookies or Bearer tokens (`lib/engine/security/access.ts`), with same-origin POST validation and per-IP sliding-window rate limiting.
+- **Data Privacy & Secret Redaction**:
+  - Structured logs (`lib/engine/logger.ts`) redact `Bearer`, `nvapi-`, `sk-or-v1-`, tokens, and secrets.
+  - SQLite research persistence defaults to `./data/resagent.db` (outside `public/`, gitignored).

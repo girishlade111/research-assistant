@@ -8,10 +8,10 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { ArrowUpRight } from "lucide-react";
-import type { Source } from "./source-card";
+import type { ResearchSource } from "@/lib/engine/types";
 
 interface SourceModalProps {
-  source: Source | null;
+  source: ResearchSource | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }
@@ -19,7 +19,7 @@ interface SourceModalProps {
 export function SourceModal({ source, open, onOpenChange }: SourceModalProps) {
   if (!source) return null;
 
-  const isExternal = source.url.startsWith("http");
+  const isExternal = source.url.startsWith("http://") || source.url.startsWith("https://");
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -36,6 +36,35 @@ export function SourceModal({ source, open, onOpenChange }: SourceModalProps) {
           <p className="text-sm leading-relaxed text-muted-foreground">
             {source.snippet || "No excerpt available."}
           </p>
+          {(source.credibilityLabel || source.publishedAt || source.fetchedAt || source.evidenceCount !== undefined) && (
+            <div className="rounded-xl border border-border bg-[#1a1a1a] px-3 py-2 text-xs text-muted-foreground space-y-1">
+              {source.credibilityLabel && (
+                <p>
+                  <span className="text-foreground font-medium">Assessment:</span>{" "}
+                  {source.credibilityLabel.replace(/_/g, " ")}
+                  {source.credibilityReason ? ` (${source.credibilityReason})` : ""}
+                </p>
+              )}
+              {source.publishedAt && (
+                <p>
+                  <span className="text-foreground font-medium">Published:</span>{" "}
+                  {source.publishedAt}
+                </p>
+              )}
+              {source.fetchedAt && (
+                <p>
+                  <span className="text-foreground font-medium">Retrieved:</span>{" "}
+                  {source.fetchedAt.slice(0, 10)}
+                </p>
+              )}
+              {typeof source.evidenceCount === "number" && (
+                <p>
+                  <span className="text-foreground font-medium">Verified quotes:</span>{" "}
+                  {source.evidenceCount}
+                </p>
+              )}
+            </div>
+          )}
           {isExternal && (
             <a
               href={source.url}

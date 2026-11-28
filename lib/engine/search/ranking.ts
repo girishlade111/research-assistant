@@ -44,10 +44,7 @@ export function classifySourceCategory(url: string, domain: string): SourceCateg
   if (
     lowerDomain.startsWith("docs.") ||
     lowerDomain.startsWith("developer.") ||
-    lowerUrl.includes("/docs/") ||
-    lowerUrl.includes("/documentation") ||
-    lowerUrl.includes("/spec") ||
-    lowerUrl.includes("/releases") ||
+    /\/(docs|documentation|spec|releases)(\/|$)/.test(lowerUrl) ||
     lowerDomain === "developer.mozilla.org" ||
     lowerDomain === "datatracker.ietf.org" ||
     lowerDomain === "w3.org"
