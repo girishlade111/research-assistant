@@ -31,17 +31,24 @@ export async function parseFile(file: File): Promise<ParsedFile> {
 
 async function parsePDF(file: File): Promise<string> {
   const pdfjsLib = await import("pdfjs-dist");
-  pdfjsLib.GlobalWorkerOptions.workerSrc = `https://unpkg.com/pdfjs-dist@${pdfjsLib.version}/build/pdf.worker.min.mjs`;
+  pdfjsLib.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
 
   const arrayBuffer = await file.arrayBuffer();
-  const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+  const pdf = await pdfjsLib.getDocument({
+    data: arrayBuffer,
+    isEvalSupported: false,
+  }).promise;
   let text = "";
 
-  for (let i = 1; i <= pdf.numPages; i++) {
+  const maxPages = Math.min(pdf.numPages, 60);
+  for (let i = 1; i <= maxPages; i++) {
     const page = await pdf.getPage(i);
     const textContent = await page.getTextContent();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    text += textContent.items.map((item: any) => item.str).join(" ") + "\n";
+    const pageText = textContent.items.map((item: any) => item.str).join(" ").trim();
+    if (pageText) {
+      text += `[Page ${i}] ${pageText}\n`;
+    }
   }
 
   return text;

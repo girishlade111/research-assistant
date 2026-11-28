@@ -4,6 +4,8 @@ export interface ExtractedQuantity {
   unit: string;
   normalizedValue: number;
   normalizedUnit: string;
+  isRelativePercent: boolean;
+  isCurrency: boolean;
 }
 
 const UNIT_CONVERSIONS: Record<string, { base: string; factor: number }> = {
@@ -24,25 +26,61 @@ const UNIT_CONVERSIONS: Record<string, { base: string; factor: number }> = {
   hours: { base: "seconds", factor: 3600 },
   "%": { base: "percent", factor: 1 },
   percent: { base: "percent", factor: 1 },
+  usd: { base: "currency_usd", factor: 1 },
+  eur: { base: "currency_eur", factor: 1 },
+  gbp: { base: "currency_gbp", factor: 1 },
+  inr: { base: "currency_inr", factor: 1 },
+};
+
+const CURRENCY_PREFIX_MAP: Record<string, string> = {
+  $: "currency_usd",
+  "€": "currency_eur",
+  "£": "currency_gbp",
+  "₹": "currency_inr",
 };
 
 export function extractQuantities(text: string): ExtractedQuantity[] {
-  const re = /\b(\d+(?:,\d{3})*(?:\.\d+)?)\s*(%|percent|kb|mb|gb|tb|ms|seconds?|sec|minutes?|min|hours?|hr)\b/gi;
   const out: ExtractedQuantity[] = [];
+
+  // Match suffix-unit quantities (e.g., 100 ms, 40 USD, 12.5 %)
+  const suffixRe =
+    /\b(\d+(?:,\d{3})*(?:\.\d+)?)\s*(%|percent|kb|mb|gb|tb|ms|seconds?|sec|minutes?|min|hours?|hr|usd|eur|gbp|inr)\b/gi;
   let match: RegExpExecArray | null;
-  while ((match = re.exec(text)) !== null) {
+  while ((match = suffixRe.exec(text)) !== null) {
     const numeric = Number.parseFloat(match[1].replace(/,/g, ""));
     if (!Number.isFinite(numeric)) continue;
     const unit = match[2].toLowerCase();
     const conv = UNIT_CONVERSIONS[unit];
+    const normalizedUnit = conv ? conv.base : unit;
     out.push({
       raw: match[0],
       value: numeric,
       unit,
       normalizedValue: conv ? numeric * conv.factor : numeric,
-      normalizedUnit: conv ? conv.base : unit,
+      normalizedUnit,
+      isRelativePercent: normalizedUnit === "percent",
+      isCurrency: normalizedUnit.startsWith("currency_"),
     });
   }
+
+  // Match prefix-currency quantities (e.g., $40, €100)
+  const prefixRe = /([$€£₹])\s*(\d+(?:,\d{3})*(?:\.\d+)?)\b/g;
+  while ((match = prefixRe.exec(text)) !== null) {
+    const numeric = Number.parseFloat(match[2].replace(/,/g, ""));
+    if (!Number.isFinite(numeric)) continue;
+    const symbol = match[1];
+    const normalizedUnit = CURRENCY_PREFIX_MAP[symbol] ?? "currency_unknown";
+    out.push({
+      raw: match[0],
+      value: numeric,
+      unit: symbol,
+      normalizedValue: numeric,
+      normalizedUnit,
+      isRelativePercent: false,
+      isCurrency: true,
+    });
+  }
+
   return out;
 }
 
@@ -55,7 +93,6 @@ export function doClaimNumbersMatchQuote(claimText: string, quoteText: string): 
   if (claimNums.length === 0) return true;
   const quoteNums = extractQuantities(quoteText);
   if (quoteNums.length === 0) {
-    // Also check raw integer/decimal presence in quote
     const rawNumbers = claimText.match(/\b\d+(?:\.\d+)?\b/g) ?? [];
     return rawNumbers.every((n) => quoteText.includes(n));
   }

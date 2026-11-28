@@ -23,6 +23,17 @@ function sharedTopicRatio(a: string, b: string): number {
   return shared / Math.min(sA.size, sB.size);
 }
 
+function extractTimeframeScope(text: string): string | null {
+  const m = text.toLowerCase().match(/\b(daily|weekly|monthly|quarterly|annual|yearly|per\s+year|per\s+month|per\s+capita|total|median|average)\b/);
+  return m ? m[1] : null;
+}
+
+function isEstimateVsActual(a: string, b: string): boolean {
+  const estRe = /\b(estimate|estimated|projected|forecast|approx|approximately|around)\b/i;
+  const actRe = /\b(actual|measured|reported|recorded|audited|final)\b/i;
+  return (estRe.test(a) && actRe.test(b)) || (estRe.test(b) && actRe.test(a));
+}
+
 function haveDifferentContext(a: ResearchClaim, b: ResearchClaim): boolean {
   if (
     a.contextMetadata?.date &&
@@ -38,6 +49,18 @@ function haveDifferentContext(a: ResearchClaim, b: ResearchClaim): boolean {
   ) {
     return true;
   }
+  if (
+    a.contextMetadata?.geography &&
+    b.contextMetadata?.geography &&
+    a.contextMetadata.geography.toLowerCase() !== b.contextMetadata.geography.toLowerCase()
+  ) {
+    return true;
+  }
+  const scopeA = extractTimeframeScope(a.text);
+  const scopeB = extractTimeframeScope(b.text);
+  if (scopeA && scopeB && scopeA !== scopeB) {
+    return true;
+  }
   return false;
 }
 
@@ -47,9 +70,11 @@ function hasNegationContrast(a: string, b: string): boolean {
 }
 
 /**
- * Detects genuine contradictions across claims on the same subject,
- * normalizing comparable units and excluding false contradictions from
- * differing product versions or publication years.
+ * Context-aware contradiction detection across claims.
+ * Normalizes comparable units and currencies, avoids false contradictions
+ * across differing dates, versions, denominators, geographies, currencies,
+ * or estimate-vs-actual figures, and flags genuine same-context conflicts
+ * without relying solely on a coarse 10% threshold.
  */
 export function detectContradictions(claims: ResearchClaim[]): {
   contradictions: ContradictionRecord[];
@@ -68,16 +93,24 @@ export function detectContradictions(claims: ResearchClaim[]): {
       if (overlap < 0.45) continue;
       if (haveDifferentContext(a, b)) continue;
 
-      // Check comparable numerical discrepancy
       const numsA = extractQuantities(a.text);
       const numsB = extractQuantities(b.text);
       let numericalConflict: string | null = null;
+      const estimateGap = isEstimateVsActual(a.text, b.text);
+
       for (const na of numsA) {
         const matchB = numsB.find((nb) => nb.normalizedUnit === na.normalizedUnit);
         if (!matchB) continue;
+        // Do not compare relative % directly against non-% counts
+        if (na.isRelativePercent !== matchB.isRelativePercent) continue;
+
         const diff = Math.abs(na.normalizedValue - matchB.normalizedValue);
-        const maxVal = Math.max(Math.abs(na.normalizedValue), Math.abs(matchB.normalizedValue), 1);
-        if (diff / maxVal > 0.1) {
+        const maxVal = Math.max(Math.abs(na.normalizedValue), Math.abs(matchB.normalizedValue), 1e-6);
+        const relDiff = diff / maxVal;
+
+        // Even small differences (>2%) conflict on identical measured units unless one is an estimate within 15%
+        const threshold = estimateGap ? 0.15 : 0.02;
+        if (relDiff > threshold) {
           numericalConflict = `Conflicting ${na.normalizedUnit} values (${na.raw} vs ${matchB.raw})`;
           break;
         }
@@ -98,7 +131,6 @@ export function detectContradictions(claims: ResearchClaim[]): {
         continue;
       }
 
-      // Check opposing polarity on high-overlap subject
       if (overlap >= 0.6 && hasNegationContrast(a.text, b.text)) {
         contestedClaimIds.add(a.id);
         contestedClaimIds.add(b.id);
@@ -115,7 +147,6 @@ export function detectContradictions(claims: ResearchClaim[]): {
     }
   }
 
-  // Also include claims already marked contradicted by semantic verification
   for (const c of claims) {
     if (c.verificationStatus === "contradicted" && !contestedClaimIds.has(c.id)) {
       contestedClaimIds.add(c.id);

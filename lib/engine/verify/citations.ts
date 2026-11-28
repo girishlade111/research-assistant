@@ -2,6 +2,7 @@ import type {
   CitationValidationSummary,
   CrawledDocument,
   Evidence,
+  ReportClaim,
   ResearchClaim,
   ResearchSource,
 } from "../types";
@@ -84,10 +85,32 @@ export function runDeterministicVerification(params: {
   return { claims: updatedClaims, structuralFailures };
 }
 
+function splitMarkdownIntoSectionSentences(markdown: string): Array<{
+  sectionId: string;
+  line: string;
+}> {
+  const lines = markdown.split(/\r?\n/);
+  let currentSection = "overview";
+  const out: Array<{ sectionId: string; line: string }> = [];
+
+  for (const line of lines) {
+    const heading = line.match(/^#{1,4}\s+(.+)$/);
+    if (heading) {
+      currentSection = heading[1]
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "") || "section";
+    }
+    out.push({ sectionId: currentSection, line });
+  }
+  return out;
+}
+
 /**
  * Validates all inline citation markers ([S1], [1], etc.) in a generated report
- * against the verified source bibliography. Normalizes [S1] -> [1] for existing UI
- * compatibility and removes/flags any hallucinated citation markers.
+ * against the verified source bibliography, traces statements back to claims & evidence
+ * (ReportClaim[]), and removes sentences that relied solely on fabricated citations
+ * rather than leaving uncited fabricated assertions behind.
  */
 export function validateAndNormalizeReportCitations(params: {
   reportMarkdown: string;
@@ -101,40 +124,111 @@ export function validateAndNormalizeReportCitations(params: {
   const validCount = params.sources.length;
   const invalidCitationIds: string[] = [];
   const citedSet = new Set<number>();
+  const reportClaims: ReportClaim[] = [];
   let totalInlineCitations = 0;
+  let removedUnsupportedStatements = 0;
 
-  // Match [S1], [S12], or [1], [12] when not immediately followed by '(' (markdown link)
-  const normalizedMarkdown = params.reportMarkdown.replace(
-    /\[(?:S)?(\d+)\](?!\()/g,
-    (fullMatch, numStr: string) => {
-      totalInlineCitations += 1;
-      const num = Number.parseInt(numStr, 10);
-      if (num >= 1 && num <= validCount) {
-        citedSet.add(num);
-        return `[${num}]`;
-      }
-      invalidCitationIds.push(fullMatch);
-      return "";
-    }
-  );
-
-  // Strip any fabricated URLs in markdown links that are not in the retrieved source list or file://
   const allowedUrls = new Set(params.sources.map((s) => s.url));
   const allowedCanonicals = new Set(
     params.sources.map((s) => s.canonicalUrl).filter((u): u is string => Boolean(u))
   );
 
-  let removedUnsupportedStatements = invalidCitationIds.length;
-  const sanitizedReport = normalizedMarkdown.replace(
-    /\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g,
-    (full, label: string, url: string) => {
-      if (allowedUrls.has(url) || allowedCanonicals.has(url)) {
-        return full;
-      }
-      removedUnsupportedStatements += 1;
-      return label;
+  const sectionLines = splitMarkdownIntoSectionSentences(params.reportMarkdown);
+  const processedLines: string[] = [];
+
+  for (const { sectionId, line } of sectionLines) {
+    // Headings & blank lines pass through directly (after URL check)
+    if (!line.trim() || /^#{1,6}\s+/.test(line.trim())) {
+      processedLines.push(line);
+      continue;
     }
-  );
+
+    // Split line into sentences while keeping markdown list prefix intact if single sentence
+    const sentences = line.split(/(?<=[.!?])\s+(?=[A-Z0-9\[])/);
+    const keptSentences: string[] = [];
+
+    for (const sentence of sentences) {
+      let sentValidCites = 0;
+      let sentInvalidCites = 0;
+      const sentCitationIds: string[] = [];
+
+      let rewritten = sentence.replace(
+        /\[(?:S)?(\d+)\](?!\()/g,
+        (fullMatch, numStr: string) => {
+          totalInlineCitations += 1;
+          const num = Number.parseInt(numStr, 10);
+          if (num >= 1 && num <= validCount) {
+            citedSet.add(num);
+            sentValidCites += 1;
+            sentCitationIds.push(`[${num}]`);
+            return `[${num}]`;
+          }
+          invalidCitationIds.push(fullMatch);
+          sentInvalidCites += 1;
+          return "";
+        }
+      );
+
+      // Strip fabricated external URL links not in source store
+      rewritten = rewritten.replace(
+        /\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g,
+        (full, label: string, url: string) => {
+          if (allowedUrls.has(url) || allowedCanonicals.has(url)) {
+            return full;
+          }
+          removedUnsupportedStatements += 1;
+          sentInvalidCites += 1;
+          return label;
+        }
+      );
+
+      // If sentence ONLY had fabricated citation(s) and zero valid citations, drop the unsupported sentence
+      if (sentInvalidCites > 0 && sentValidCites === 0) {
+        removedUnsupportedStatements += 1;
+        reportClaims.push({
+          reportSectionId: sectionId,
+          claimId: "unmapped",
+          evidenceIds: [],
+          citationIds: [],
+          validationStatus: "removed",
+          validationReason: "Statement relied solely on invalid or unregistered citation(s).",
+        });
+        continue;
+      }
+
+      if (sentValidCites > 0) {
+        // Trace cited sources back to claims & evidence
+        const citedSourceIds = sentCitationIds
+          .map((cid) => Number.parseInt(cid.replace(/[^\d]/g, ""), 10))
+          .map((idx) => params.sources[idx - 1]?.id)
+          .filter((id): id is string => Boolean(id));
+
+        const matchedClaim = params.claims.find((c) =>
+          c.sourceIds.some((sid) => citedSourceIds.includes(sid))
+        );
+
+        reportClaims.push({
+          reportSectionId: sectionId,
+          claimId: matchedClaim?.id ?? "source-linked",
+          evidenceIds: matchedClaim?.supportingEvidenceIds ?? [],
+          citationIds: Array.from(new Set(sentCitationIds)),
+          validationStatus: matchedClaim
+            ? matchedClaim.verificationStatus === "supported"
+              ? "verified"
+              : "partially_verified"
+            : "unverified",
+          validationReason: matchedClaim
+            ? `Linked to claim ${matchedClaim.id} (${matchedClaim.verificationStatus})`
+            : "Cited source exists, but no extracted claim record matched this sentence.",
+        });
+      }
+
+      keptSentences.push(rewritten.replace(/ {2,}/g, " ").trim());
+    }
+
+    const joinedLine = keptSentences.filter(Boolean).join(" ");
+    if (joinedLine) processedLines.push(joinedLine);
+  }
 
   const validCitations = totalInlineCitations - invalidCitationIds.length;
   const uncitedClaimCount = params.claims.filter(
@@ -143,14 +237,16 @@ export function validateAndNormalizeReportCitations(params: {
 
   const notes: string[] = [];
   if (invalidCitationIds.length > 0) {
-    notes.push(`Removed ${invalidCitationIds.length} invalid/unregistered citation marker(s).`);
+    notes.push(
+      `Removed ${invalidCitationIds.length} invalid citation marker(s) and ${removedUnsupportedStatements} unsupported statement(s).`
+    );
   }
   if (validCount > 0 && validCitations === 0) {
     notes.push("Report contained no valid inline citation markers despite retrieved sources.");
   }
 
   return {
-    normalizedMarkdown: sanitizedReport.replace(/ {2,}/g, " ").trim(),
+    normalizedMarkdown: processedLines.join("\n").replace(/\n{3,}/g, "\n\n").trim(),
     citedSourceIndices: Array.from(citedSet).sort((a, b) => a - b),
     validation: {
       totalInlineCitations,
@@ -162,6 +258,7 @@ export function validateAndNormalizeReportCitations(params: {
         invalidCitationIds.length === 0 &&
         (validCount === 0 || validCitations > 0),
       notes,
+      reportClaims,
     },
   };
 }

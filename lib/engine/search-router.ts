@@ -10,6 +10,7 @@ import { logWarn } from "./logger";
 import { searchSearxng } from "./search/searxng";
 import { extractDomain, normalizeUrl, stripHtmlEntities } from "./search/normalization";
 import { rankAndDeduplicateSearchResults } from "./search/ranking";
+import { searchCrossrefWorks, searchOpenAlexWorks } from "./search/academic";
 
 const FALLBACK_SEARCH_TIMEOUT_MS = 6000;
 
@@ -236,13 +237,18 @@ export async function executeDeepSearch(
     logWarn("Falling back from SearXNG to degraded search", { error: msg });
   }
 
-  let arxivResults: ResearchSearchResult[] = [];
+  let academicResults: ResearchSearchResult[] = [];
   if (options.includeArxiv && !options.fetchFn) {
-    arxivResults = await searchArxiv(effectiveQuery, 4, signal);
+    const [arxiv, crossref, openalex] = await Promise.all([
+      searchArxiv(effectiveQuery, 3, signal),
+      searchCrossrefWorks(effectiveQuery, 3, signal),
+      searchOpenAlexWorks(effectiveQuery, 3, signal),
+    ]);
+    academicResults = [...arxiv, ...crossref, ...openalex];
   }
 
   if (!searxFailed) {
-    const merged = rankAndDeduplicateSearchResults([...searxResults, ...arxivResults], {
+    const merged = rankAndDeduplicateSearchResults([...searxResults, ...academicResults], {
       query: effectiveQuery,
       freshnessRequired: Boolean(options.freshness),
     });
@@ -261,12 +267,12 @@ export async function executeDeepSearch(
   ]);
 
   const fallbackMerged = rankAndDeduplicateSearchResults(
-    [...ddg, ...wiki, ...arxivResults],
+    [...ddg, ...wiki, ...academicResults],
     { query: effectiveQuery, freshnessRequired: Boolean(options.freshness) }
   );
 
   const fallbackProvider: SearchProvider =
-    ddg.length > 0 ? "duckduckgo" : wiki.length > 0 ? "wikipedia" : arxivResults.length > 0 ? "arxiv" : "none";
+    ddg.length > 0 ? "duckduckgo" : wiki.length > 0 ? "wikipedia" : academicResults.length > 0 ? "arxiv" : "none";
 
   return {
     results: fallbackMerged.slice(0, options.maxResults),

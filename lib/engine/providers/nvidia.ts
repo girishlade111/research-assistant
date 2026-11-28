@@ -228,6 +228,23 @@ export async function nvidiaStream(
   };
 }
 
+async function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    throw new ResearchError("Request cancelled", "research_cancelled", { retryable: false });
+  }
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new ResearchError("Request cancelled", "research_cancelled", { retryable: false }));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 export async function nvidiaWithRetry(
   apiKey: string,
   options: LLMRequestOptions,
@@ -236,6 +253,22 @@ export async function nvidiaWithRetry(
   let lastError: ResearchError | null = null;
 
   for (let attempt = 0; attempt <= RETRY_CONFIG.maxRetries; attempt++) {
+    if (attempt > 0 && options.onHttpAttempt) {
+      const allowed = options.onHttpAttempt({
+        model: options.model,
+        provider: "nvidia",
+        attempt,
+      });
+      if (!allowed) {
+        throw (
+          lastError ??
+          new ResearchError("Model call budget exhausted during retry", "budget_exhausted", {
+            provider: "nvidia",
+            retryable: false,
+          })
+        );
+      }
+    }
     try {
       if (options.stream && onChunk) {
         return await nvidiaStream(apiKey, options, onChunk);
@@ -261,7 +294,7 @@ export async function nvidiaWithRetry(
         Math.max(retryAfterMs, RETRY_CONFIG.baseDelayMs * Math.pow(2, attempt) + jitter),
         RETRY_CONFIG.maxDelayMs
       );
-      await new Promise((r) => setTimeout(r, delay));
+      await sleepWithSignal(delay, options.signal);
     }
   }
 

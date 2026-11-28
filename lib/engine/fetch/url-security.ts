@@ -1,5 +1,8 @@
 import dns from "node:dns/promises";
+import http from "node:http";
+import https from "node:https";
 import net from "node:net";
+import tls from "node:tls";
 import { getEngineEnvConfig } from "../config";
 import { ResearchError } from "../errors";
 
@@ -405,7 +408,12 @@ function parseRobotsDisallow(robotsText: string): string[] {
 
 export async function isAllowedByRobotsTxt(
   url: string,
-  options?: { signal?: AbortSignal; fetchFn?: typeof fetch; dnsLookup?: DnsLookupFn }
+  options?: {
+    signal?: AbortSignal;
+    fetchFn?: typeof fetch;
+    dnsLookup?: DnsLookupFn;
+    skipEgressPolicyCheck?: boolean;
+  }
 ): Promise<boolean> {
   let parsed: URL;
   try {
@@ -422,17 +430,14 @@ export async function isAllowedByRobotsTxt(
   }
 
   try {
-    await validateOutboundUrl(`${origin}/robots.txt`, { dnsLookup: options?.dnsLookup });
-    const fetcher = options?.fetchFn ?? fetch;
-    const timeoutSignal = AbortSignal.timeout(4000);
-    const res = await fetcher(`${origin}/robots.txt`, {
+    const res = await egressFetch(`${origin}/robots.txt`, {
       method: "GET",
-      headers: { "User-Agent": "ResAgentBot/1.0 (+https://ladestack.in)" },
-      redirect: "error",
-      signal:
-        options?.signal && typeof AbortSignal.any === "function"
-          ? AbortSignal.any([timeoutSignal, options.signal])
-          : timeoutSignal,
+      headers: { "User-Agent": "ResAgentBot/2.0 (+https://ladestack.in)" },
+      timeoutMs: 4000,
+      signal: options?.signal,
+      fetchFn: options?.fetchFn,
+      dnsLookup: options?.dnsLookup,
+      skipEgressPolicyCheck: options?.skipEgressPolicyCheck,
     });
 
     if (!res.ok) {
@@ -444,10 +449,233 @@ export async function isAllowedByRobotsTxt(
     const disallowedPrefixes = parseRobotsDisallow(text);
     robotsCache.set(origin, { disallowedPrefixes, expiresAt: now + ROBOTS_TTL_MS });
     return !disallowedPrefixes.some((prefix) => parsed.pathname.startsWith(prefix));
-  } catch {
-    // Network timeout on robots.txt does not bypass URL validation; allow public page check
+  } catch (err) {
+    if (err instanceof ResearchError && err.kind === "unsafe_url") {
+      throw err;
+    }
     return true;
   }
+}
+
+export interface EgressFetchOptions {
+  method?: string;
+  headers?: Record<string, string>;
+  timeoutMs?: number;
+  maxBytes?: number;
+  signal?: AbortSignal;
+  fetchFn?: typeof fetch;
+  dnsLookup?: DnsLookupFn;
+  skipEgressPolicyCheck?: boolean;
+}
+
+export interface EgressResponse {
+  ok: boolean;
+  status: number;
+  headers: Headers;
+  arrayBuffer(): Promise<ArrayBuffer>;
+  text(): Promise<string>;
+}
+
+/**
+ * Performs an outbound HTTP/HTTPS GET/HEAD request gated by SSRF validation AND
+ * routed through RESEARCH_EGRESS_PROXY_URL when configured (CONNECT tunnel for HTTPS,
+ * proxy-form GET for HTTP). Never falls back to unproxied fetch when proxy enforcement is enabled.
+ */
+export async function egressFetch(
+  targetUrl: string,
+  options?: EgressFetchOptions
+): Promise<EgressResponse> {
+  if (!options?.skipEgressPolicyCheck) {
+    assertCrawlerEgressPolicy();
+  }
+  await validateOutboundUrl(targetUrl, { dnsLookup: options?.dnsLookup });
+
+  const env = getEngineEnvConfig();
+  const timeoutMs = options?.timeoutMs ?? 15_000;
+  const maxBytes = options?.maxBytes ?? 10 * 1024 * 1024;
+
+  // Allow injected mock fetch in deterministic tests
+  if (options?.fetchFn) {
+    const tSignal = AbortSignal.timeout(timeoutMs);
+    const sig =
+      options.signal && typeof AbortSignal.any === "function"
+        ? AbortSignal.any([tSignal, options.signal])
+        : options.signal ?? tSignal;
+    const res = await options.fetchFn(targetUrl, {
+      method: options?.method ?? "GET",
+      headers: options?.headers,
+      redirect: "manual",
+      signal: sig,
+    });
+    return {
+      ok: res.ok,
+      status: res.status,
+      headers: res.headers,
+      arrayBuffer: () => res.arrayBuffer(),
+      text: () => res.text(),
+    };
+  }
+
+  const proxyUrlStr = env.egressProxyUrl?.trim();
+  if (!proxyUrlStr) {
+    // Only reachable when RESEARCH_CRAWL_REQUIRE_EGRESS_PROXY=false or local dev override is explicitly enabled
+    const tSignal = AbortSignal.timeout(timeoutMs);
+    const sig =
+      options?.signal && typeof AbortSignal.any === "function"
+        ? AbortSignal.any([tSignal, options.signal])
+        : options?.signal ?? tSignal;
+    const res = await fetch(targetUrl, {
+      method: options?.method ?? "GET",
+      headers: options?.headers,
+      redirect: "manual",
+      signal: sig,
+    });
+    return {
+      ok: res.ok,
+      status: res.status,
+      headers: res.headers,
+      arrayBuffer: () => res.arrayBuffer(),
+      text: () => res.text(),
+    };
+  }
+
+  const proxyUrl = new URL(proxyUrlStr);
+  const parsedTarget = new URL(targetUrl);
+  const targetPort = Number(parsedTarget.port || (parsedTarget.protocol === "https:" ? 443 : 80));
+
+  return new Promise<EgressResponse>((resolve, reject) => {
+    if (options?.signal?.aborted) {
+      reject(new ResearchError("Request cancelled", "research_cancelled", { retryable: false }));
+      return;
+    }
+
+    const proxyPort = Number(proxyUrl.port || (proxyUrl.protocol === "https:" ? 443 : 3128));
+    let settled = false;
+    const finishErr = (err: unknown) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+
+    const readBody = (res: http.IncomingMessage) => {
+      const chunks: Buffer[] = [];
+      let total = 0;
+      res.on("data", (chunk: Buffer) => {
+        total += chunk.length;
+        if (total > maxBytes) {
+          res.destroy();
+          finishErr(
+            new ResearchError("Response exceeded maximum byte limit", "invalid_extracted_content", {
+              retryable: false,
+            })
+          );
+          return;
+        }
+        chunks.push(chunk);
+      });
+      res.on("end", () => {
+        if (settled) return;
+        settled = true;
+        const buf = Buffer.concat(chunks);
+        const hdrs = new Headers();
+        for (const [k, v] of Object.entries(res.headers)) {
+          if (typeof v === "string") hdrs.set(k, v);
+          else if (Array.isArray(v)) hdrs.set(k, v.join(", "));
+        }
+        const status = res.statusCode ?? 500;
+        resolve({
+          ok: status >= 200 && status < 300,
+          status,
+          headers: hdrs,
+          arrayBuffer: async () =>
+            buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength),
+          text: async () => buf.toString("utf8"),
+        });
+      });
+      res.on("error", finishErr);
+    };
+
+    if (parsedTarget.protocol === "http:") {
+      const req = http.request(
+        {
+          host: proxyUrl.hostname,
+          port: proxyPort,
+          method: options?.method ?? "GET",
+          path: parsedTarget.toString(),
+          headers: {
+            ...(options?.headers ?? {}),
+            Host: parsedTarget.host,
+          },
+          timeout: timeoutMs,
+        },
+        readBody
+      );
+      req.on("timeout", () => {
+        req.destroy();
+        finishErr(new ResearchError("Egress HTTP request timed out", "crawl_unavailable"));
+      });
+      req.on("error", finishErr);
+      options?.signal?.addEventListener("abort", () => req.destroy(), { once: true });
+      req.end();
+      return;
+    }
+
+    // HTTPS via HTTP CONNECT tunnel through Squid egress proxy
+    const connectReq = http.request({
+      host: proxyUrl.hostname,
+      port: proxyPort,
+      method: "CONNECT",
+      path: `${parsedTarget.hostname}:${targetPort}`,
+      timeout: timeoutMs,
+    });
+
+    connectReq.on("connect", (connectRes, socket) => {
+      if ((connectRes.statusCode ?? 500) !== 200) {
+        socket.destroy();
+        finishErr(
+          new ResearchError(
+            `Egress proxy rejected CONNECT (${connectRes.statusCode})`,
+            "unsafe_url",
+            { retryable: false }
+          )
+        );
+        return;
+      }
+
+      const tlsSocket = tls.connect({
+        socket,
+        servername: parsedTarget.hostname,
+      });
+
+      const httpsReq = https.request(
+        {
+          host: parsedTarget.hostname,
+          port: targetPort,
+          path: `${parsedTarget.pathname}${parsedTarget.search}`,
+          method: options?.method ?? "GET",
+          headers: options?.headers,
+          createConnection: () => tlsSocket,
+          timeout: timeoutMs,
+        },
+        readBody
+      );
+      httpsReq.on("timeout", () => {
+        httpsReq.destroy();
+        finishErr(new ResearchError("Egress HTTPS request timed out", "crawl_unavailable"));
+      });
+      httpsReq.on("error", finishErr);
+      options?.signal?.addEventListener("abort", () => httpsReq.destroy(), { once: true });
+      httpsReq.end();
+    });
+
+    connectReq.on("timeout", () => {
+      connectReq.destroy();
+      finishErr(new ResearchError("Egress proxy CONNECT timed out", "crawl_unavailable"));
+    });
+    connectReq.on("error", finishErr);
+    options?.signal?.addEventListener("abort", () => connectReq.destroy(), { once: true });
+    connectReq.end();
+  });
 }
 
 // ── Safe Markdown & Link Sanitizer ─────────────────────────────

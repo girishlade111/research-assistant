@@ -26,7 +26,9 @@ const PlannerOutputSchema = z.object({
   language: z.string().min(1).default("English"),
   sourcePreferences: z.array(z.string()).default(["official_docs", "academic"]),
   freshnessRequirement: z.string().nullable().optional(),
-  reportSections: z.array(z.string()).default(["Executive Summary", "Key Findings", "Detailed Analysis", "Conclusion"]),
+  reportSections: z
+    .array(z.string())
+    .default(["Executive Summary", "Key Findings", "Detailed Analysis", "Conclusion"]),
   completionCriteria: z.array(z.string()).default(["Verify key claims with primary sources"]),
   subQuestions: z.array(PlannerQuestionSchema).min(1),
 });
@@ -38,58 +40,134 @@ export function buildDeterministicFallbackPlan(
 ): ResearchPlan {
   const maxQ = Math.max(1, limits.maxQuestions);
   const subQuestions: ResearchQuestion[] = [];
+  const currentYear = new Date().getFullYear();
+  const dateSuffix =
+    intent.freshnessRequirement || intent.researchKind === "current_info"
+      ? ` ${intent.dateConstraints[0] ?? currentYear}`
+      : "";
 
   if (intent.comparisons.length >= 2) {
     const [a, b] = intent.comparisons;
     subQuestions.push(
       {
         id: "q1",
-        question: `What are the core architecture, features, and official specifications of ${a}?`,
+        question: `What are the core architecture, capabilities, and official specifications of ${a}?`,
         priority: 1,
         required: true,
-        queries: [`${a} official documentation architecture features`],
+        queries: [
+          `${a} official documentation architecture features${dateSuffix}`,
+          `${a} release notes specifications limitations`,
+        ],
       },
       {
         id: "q2",
-        question: `What are the core architecture, features, and official specifications of ${b}?`,
+        question: `What are the core architecture, capabilities, and official specifications of ${b}?`,
         priority: 1,
         required: true,
-        queries: [`${b} official documentation architecture features`],
+        queries: [
+          `${b} official documentation architecture features${dateSuffix}`,
+          `${b} release notes specifications limitations`,
+        ],
       },
       {
         id: "q3",
-        question: `How do ${a} and ${b} compare in performance, trade-offs, and practical use cases?`,
+        question: `How do ${a} and ${b} compare across performance, reliability, ecosystem, and operational trade-offs?`,
         priority: 2,
         required: true,
-        queries: [`${a} vs ${b} comparison benchmarks trade-offs`],
+        queries: [
+          `${a} vs ${b} benchmark performance comparison${dateSuffix}`,
+          `${a} vs ${b} architecture trade-offs use cases`,
+        ],
+      },
+      {
+        id: "q4",
+        question: `What documented constraints, incompatibilities, or migration caveats apply to ${a} and ${b}?`,
+        priority: 3,
+        required: false,
+        queries: [`${a} ${b} limitations known issues caveats`],
+      }
+    );
+  } else if (intent.researchKind === "academic" || intent.researchKind === "scientific") {
+    subQuestions.push(
+      {
+        id: "q1",
+        question: `What peer-reviewed studies or primary scientific findings establish the baseline for: ${intent.centralQuestion}?`,
+        priority: 1,
+        required: true,
+        queries: [
+          `${intent.centralQuestion} systematic review peer reviewed`,
+          `${intent.centralQuestion} arxiv doi methodology`,
+        ],
+      },
+      {
+        id: "q2",
+        question: `What empirical measurements, datasets, and methodologies support conclusions on ${intent.objective}?`,
+        priority: 2,
+        required: true,
+        queries: [`${intent.centralQuestion} dataset quantitative results methodology`],
+      },
+      {
+        id: "q3",
+        question: `What competing hypotheses, replication failures, or methodological limitations exist?`,
+        priority: 3,
+        required: false,
+        queries: [`${intent.centralQuestion} limitations conflicting results critique`],
+      }
+    );
+  } else if (intent.researchKind === "technical") {
+    subQuestions.push(
+      {
+        id: "q1",
+        question: `What do official documentation and specifications state about ${intent.centralQuestion}?`,
+        priority: 1,
+        required: true,
+        queries: [
+          `${intent.centralQuestion} official documentation specification${dateSuffix}`,
+          `${intent.centralQuestion} architecture reference guide`,
+        ],
+      },
+      {
+        id: "q2",
+        question: `What implementation patterns, release changes, and benchmarks exist for ${intent.objective}?`,
+        priority: 2,
+        required: true,
+        queries: [`${intent.centralQuestion} release notes benchmarks implementation${dateSuffix}`],
+      },
+      {
+        id: "q3",
+        question: `What security considerations, failure modes, or known limitations are documented?`,
+        priority: 3,
+        required: false,
+        queries: [`${intent.centralQuestion} security limitations issues`],
       }
     );
   } else {
-    subQuestions.push({
-      id: "q1",
-      question: intent.centralQuestion,
-      priority: 1,
-      required: true,
-      queries: [intent.centralQuestion],
-    });
-    if (maxQ >= 2) {
-      subQuestions.push({
+    subQuestions.push(
+      {
+        id: "q1",
+        question: intent.centralQuestion,
+        priority: 1,
+        required: true,
+        queries: [
+          `${intent.centralQuestion}${dateSuffix}`,
+          `${intent.centralQuestion} primary source official report`,
+        ],
+      },
+      {
         id: "q2",
-        question: `What primary documentation, data, or evidence clarifies ${intent.objective}?`,
+        question: `What authoritative primary data, official records, or verifiable statistics clarify ${intent.objective}?`,
         priority: 2,
         required: true,
-        queries: [`${intent.centralQuestion} official documentation specification`],
-      });
-    }
-    if (maxQ >= 3) {
-      subQuestions.push({
+        queries: [`${intent.centralQuestion} official statistics methodology data${dateSuffix}`],
+      },
+      {
         id: "q3",
-        question: `What limitations, caveats, or conflicting findings exist regarding ${intent.objective}?`,
+        question: `What caveats, counter-evidence, or unresolved disagreements exist regarding ${intent.objective}?`,
         priority: 3,
         required: false,
-        queries: [`${intent.centralQuestion} limitations criticism issues`],
-      });
-    }
+        queries: [`${intent.centralQuestion} limitations criticism conflicting evidence`],
+      }
+    );
   }
 
   return {
@@ -98,7 +176,7 @@ export function buildDeterministicFallbackPlan(
     language: intent.language,
     subQuestions: subQuestions.slice(0, maxQ),
     sourcePreferences:
-      intent.researchKind === "academic"
+      intent.researchKind === "academic" || intent.researchKind === "scientific"
         ? ["academic", "official_docs"]
         : ["official_docs", "academic", "government", "news"],
     freshnessRequirement: intent.freshnessRequirement,
@@ -188,10 +266,10 @@ export async function generateResearchPlan(params: {
     `Output Language: ${params.intent.language}`,
     `Max Sub-Questions: ${params.limits.maxQuestions}`,
     params.intent.comparisons.length > 0
-      ? `Comparison Targets: ${params.intent.comparisons.join(" vs ")}`
+      ? `Comparison Targets: ${params.intent.comparisons.join(" vs ")} (include explicit dimension-by-dimension comparison questions)`
       : "",
     params.intent.freshnessRequirement
-      ? `Freshness Requirement: ${params.intent.freshnessRequirement}`
+      ? `Freshness Requirement: ${params.intent.freshnessRequirement} (include date-aware search terms)`
       : "",
     params.hasFiles ? "Note: User attached local documents that must also be corroborated." : "",
   ]

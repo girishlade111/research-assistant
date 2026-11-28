@@ -351,6 +351,16 @@ export interface CitationValidationSummary {
   removedUnsupportedStatements: number;
   verified: boolean;
   notes: string[];
+  reportClaims?: ReportClaim[];
+}
+
+export interface ReportClaim {
+  reportSectionId: string;
+  claimId: string;
+  evidenceIds: string[];
+  citationIds: string[];
+  validationStatus: "verified" | "partially_verified" | "unverified" | "removed";
+  validationReason: string;
 }
 
 // ── Model Routing ──────────────────────────────────────────────
@@ -408,6 +418,7 @@ export interface LLMRequestOptions {
   jsonMode?: boolean;
   timeoutMs?: number;
   signal?: AbortSignal;
+  onHttpAttempt?: (info: { model: string; provider: string; attempt: number }) => boolean;
 }
 
 export type StreamCallback = (chunk: string, done: boolean) => void;
@@ -471,6 +482,8 @@ export interface ResearchResult {
     limitations?: string[];
     budgetUsage?: BudgetUsage;
     citationValidation?: CitationValidationSummary;
+    qualityGatePassed?: boolean;
+    qualityNotes?: string[];
     generatedAt?: string;
     query?: string;
   };

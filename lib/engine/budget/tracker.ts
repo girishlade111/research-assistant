@@ -180,6 +180,26 @@ export class ResearchBudgetManager {
     this.retryAttempts += 1;
   }
 
+  /**
+   * Enforces hard budget accounting at the physical HTTP invocation boundary
+   * for retries and provider/model rotations so internal retries cannot bypass maxModelCalls.
+   */
+  tryConsumeRetryHttpAttempt(forSynthesis: boolean = false): boolean {
+    if (this.isTimeExhausted(forSynthesis ? 2000 : 10_000)) return false;
+    const reserve = forSynthesis ? 0 : this.limits.reservedSynthesisCalls;
+    if (this.aiCalls + this.aiReserved + reserve >= this.limits.maxModelCalls) {
+      return false;
+    }
+    if (this.dailyCapChecker) {
+      const daily = this.dailyCapChecker.getDailyUsage(this.todayKey());
+      if (daily.llmCalls >= this.dailyLlmCap) return false;
+      this.dailyCapChecker.incrementDailyUsage(this.todayKey(), 1, 0);
+    }
+    this.aiCalls += 1;
+    this.retryAttempts += 1;
+    return true;
+  }
+
   snapshot(): BudgetUsage {
     return {
       searchQueries: this.searchQueries,

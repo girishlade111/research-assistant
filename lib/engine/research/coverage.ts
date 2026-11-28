@@ -7,6 +7,7 @@ import type {
   PlannedSearchQuery,
   ResearchClaim,
   ResearchPlan,
+  SourceCredibility,
 } from "../types";
 import type { ResearchBudgetManager } from "../budget/tracker";
 import { completeStructuredJson } from "../providers";
@@ -33,31 +34,59 @@ export interface CoverageEvaluation {
   uncoveredQuestionIds: string[];
   weakQuestionIds: string[];
   unresolvedContradictions: ContradictionRecord[];
+  primarySourcesCount: number;
   adequateCoverage: boolean;
 }
 
+/**
+ * Evaluates research coverage without treating a single snippet or unverified quote
+ * as sufficient, while accepting a single definitive primary source when verified.
+ */
 export function evaluateResearchCoverage(params: {
   plan: ResearchPlan;
   evidence: Evidence[];
   claims: ResearchClaim[];
   contradictions: ContradictionRecord[];
+  credibilities?: SourceCredibility[];
 }): CoverageEvaluation {
   const requiredQuestions = params.plan.subQuestions.filter((q) => q.required);
   const uncoveredQuestionIds: string[] = [];
   const weakQuestionIds: string[] = [];
+  const credBySource = new Map((params.credibilities ?? []).map((c) => [c.sourceId, c]));
+
+  const primarySourcesCount = (params.credibilities ?? []).filter(
+    (c) => c.primarySourceProximity === "primary" && c.category === "strong_supporting"
+  ).length;
 
   for (const q of params.plan.subQuestions) {
     const qEvidence = params.evidence.filter(
-      (e) => e.researchQuestionId === q.id && e.quoteVerified
+      (e) =>
+        e.researchQuestionId === q.id &&
+        e.quoteVerified &&
+        e.originKind !== "snippet_fallback"
     );
     const qClaims = params.claims.filter(
       (c) =>
         c.researchQuestionId === q.id &&
         (c.verificationStatus === "supported" || c.verificationStatus === "partially_supported")
     );
+
     if (qEvidence.length === 0) {
       uncoveredQuestionIds.push(q.id);
-    } else if (qClaims.length === 0 || new Set(qEvidence.map((e) => e.sourceId)).size < 1) {
+      continue;
+    }
+
+    const hasPrimarySupporting = qClaims.some((c) =>
+      c.sourceIds.some((sid) => {
+        const cred = credBySource.get(sid);
+        return cred?.primarySourceProximity === "primary" && cred.category === "strong_supporting";
+      })
+    );
+    const maxIndependent = Math.max(0, ...qClaims.map((c) => c.independentSourceCount));
+
+    // Either 1 definitive primary source OR >= 2 independent sources OR semantically supported claim
+    const hasSemanticallySupported = qClaims.some((c) => c.verificationStatus === "supported");
+    if (qClaims.length === 0 || (!hasPrimarySupporting && maxIndependent < 2 && !hasSemanticallySupported)) {
       weakQuestionIds.push(q.id);
     }
   }
@@ -65,6 +94,7 @@ export function evaluateResearchCoverage(params: {
   const requiredUncovered = requiredQuestions.filter((q) =>
     uncoveredQuestionIds.includes(q.id)
   ).length;
+  const requiredWeak = requiredQuestions.filter((q) => weakQuestionIds.includes(q.id)).length;
   const requiredCovered = requiredQuestions.length - requiredUncovered;
   const unresolvedContradictions = params.contradictions.filter((c) => !c.resolved);
 
@@ -74,9 +104,10 @@ export function evaluateResearchCoverage(params: {
     uncoveredQuestionIds,
     weakQuestionIds,
     unresolvedContradictions,
+    primarySourcesCount,
     adequateCoverage:
       requiredUncovered === 0 &&
-      weakQuestionIds.length === 0 &&
+      requiredWeak === 0 &&
       unresolvedContradictions.length === 0,
   };
 }
@@ -138,6 +169,19 @@ export async function decideNextResearchRound(params: {
     }
   }
 
+  for (const qId of params.coverage.weakQuestionIds.slice(0, 2)) {
+    const q = params.plan.subQuestions.find((item) => item.id === qId);
+    if (!q) continue;
+    const corroborationQuery = `${q.question.replace(/[?]+$/, "")} primary specification benchmark`;
+    if (!executedSet.has(normalizeQueryText(corroborationQuery))) {
+      deterministicProposals.push({
+        questionId: q.id,
+        query: corroborationQuery.slice(0, 140),
+        purpose: `Strengthen primary/independent evidence for ${q.id}`,
+      });
+    }
+  }
+
   for (const contra of params.coverage.unresolvedContradictions.slice(0, 2)) {
     const verifyQuery = `${contra.subject.slice(0, 90)} primary source specification`;
     if (!executedSet.has(normalizeQueryText(verifyQuery))) {
@@ -149,7 +193,6 @@ export async function decideNextResearchRound(params: {
     }
   }
 
-  // Lightweight AI reflection only when budget allows
   const summary = [
     `Round completed: ${params.round}`,
     `Uncovered questions: ${params.coverage.uncoveredQuestionIds.join(", ") || "none"}`,

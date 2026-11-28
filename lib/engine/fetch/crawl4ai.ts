@@ -15,11 +15,13 @@ import {
 } from "./document-normalizer";
 import {
   assertCrawlerEgressPolicy,
+  egressFetch,
   enforceDomainRateLimit,
   isAllowedByRobotsTxt,
   validateOutboundUrl,
   type DnsLookupFn,
 } from "./url-security";
+import { parsePdfBufferSafely } from "./pdf-extractor";
 
 const MAX_RESPONSE_BYTES = 10 * 1024 * 1024; // 10 MB
 const MAX_REDIRECTS = 5;
@@ -145,39 +147,40 @@ async function tryFetchPlainOrPdfSafe(
   url: string,
   sourceId: string,
   title: string,
-  options: { signal?: AbortSignal; fetchFn: typeof fetch; timeoutMs: number; dnsLookup?: DnsLookupFn }
+  options: {
+    signal?: AbortSignal;
+    fetchFn?: typeof fetch;
+    timeoutMs: number;
+    dnsLookup?: DnsLookupFn;
+    skipEgressPolicyCheck?: boolean;
+  }
 ): Promise<CrawledDocument | null> {
   const lower = url.toLowerCase();
   const isTextLike = /\.(txt|md|json|csv)(\?|$)/i.test(lower);
   const isPdf = /\.pdf(\?|$)/i.test(lower);
   if (!isTextLike && !isPdf) return null;
 
-  if (isPdf) {
-    // Do not try to blindly scrape binary PDF streams through HTML browser extraction;
-    // try HEAD/GET metadata & record honest unsupported status if binary PDF parsing isn't available server-side.
-    return failedDocument({
-      sourceId,
-      requestedUrl: url,
-      title,
-      status: "unsupported",
-      warning: "Remote binary PDF URL requires dedicated PDF extraction; skipped unverified binary scrape.",
-    });
-  }
-
   let currentUrl = url;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    await validateOutboundUrl(currentUrl, { dnsLookup: options.dnsLookup });
-    const res = await options.fetchFn(currentUrl, {
+    const res = await egressFetch(currentUrl, {
       method: "GET",
-      redirect: "manual",
-      headers: { "User-Agent": "ResAgentBot/2.0" },
-      signal: combineSignals(options.timeoutMs, options.signal),
+      headers: {
+        "User-Agent": "ResAgentBot/2.0",
+        Accept: isPdf ? "application/pdf,*/*;q=0.5" : "text/plain,text/markdown,application/json,*/*;q=0.5",
+      },
+      timeoutMs: options.timeoutMs,
+      maxBytes: MAX_RESPONSE_BYTES,
+      signal: options.signal,
+      fetchFn: options.fetchFn,
+      dnsLookup: options.dnsLookup,
+      skipEgressPolicyCheck: options.skipEgressPolicyCheck,
     });
 
     if (res.status >= 300 && res.status < 400) {
       const location = res.headers.get("location");
       if (!location) break;
       currentUrl = new URL(location, currentUrl).toString();
+      await validateOutboundUrl(currentUrl, { dnsLookup: options.dnsLookup });
       continue;
     }
 
@@ -190,6 +193,30 @@ async function tryFetchPlainOrPdfSafe(
         status: "failed",
         warning: "Document exceeded maximum byte limit",
       });
+    }
+
+    const ctype = (res.headers.get("content-type") ?? "").toLowerCase();
+    if (isPdf || ctype.includes("application/pdf")) {
+      if (!res.ok) {
+        return failedDocument({
+          sourceId,
+          requestedUrl: url,
+          title,
+          status: res.status === 401 || res.status === 403 ? "blocked" : "failed",
+          warning: `Remote PDF returned HTTP ${res.status}`,
+          httpStatus: res.status,
+        });
+      }
+      const ab = await res.arrayBuffer();
+      const extracted = await parsePdfBufferSafely({
+        buffer: new Uint8Array(ab),
+        sourceId,
+        requestedUrl: url,
+        finalUrl: currentUrl,
+        title,
+        httpStatus: res.status,
+      });
+      return extracted.document;
     }
 
     const rawText = (await res.text()).slice(0, 120_000);
@@ -276,8 +303,9 @@ export async function crawlUrlWithCrawl4AI(
   if (!options.skipRobotsCheck) {
     const allowed = await isAllowedByRobotsTxt(validated.normalizedUrl, {
       signal: options.signal,
-      fetchFn: fetcher,
+      fetchFn: options.fetchFn,
       dnsLookup: options.dnsLookup,
+      skipEgressPolicyCheck: options.skipEgressPolicyCheck,
     });
     if (!allowed) {
       return failedDocument({
@@ -292,12 +320,18 @@ export async function crawlUrlWithCrawl4AI(
 
   await enforceDomainRateLimit(validated.hostname, 500, options.signal);
 
-  // 4. Safe path for non-HTML text or PDF URLs
+  // 4. Safe path for non-HTML text or PDF URLs (routes through egress proxy)
   const nonHtmlDoc = await tryFetchPlainOrPdfSafe(
     validated.normalizedUrl,
     options.source.id,
     options.source.title,
-    { signal: options.signal, fetchFn: fetcher, timeoutMs, dnsLookup: options.dnsLookup }
+    {
+      signal: options.signal,
+      fetchFn: options.fetchFn,
+      timeoutMs,
+      dnsLookup: options.dnsLookup,
+      skipEgressPolicyCheck: options.skipEgressPolicyCheck,
+    }
   );
   if (nonHtmlDoc) {
     if (nonHtmlDoc.status === "success") crawlCache.set(cacheKey, nonHtmlDoc);
