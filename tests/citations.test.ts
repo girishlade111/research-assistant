@@ -40,7 +40,7 @@ describe("Citation & Verification Integrity", () => {
     ];
 
     const rawReport =
-      "Feature A is supported [S1]. Unverified claim [S99]. See [Fake Paper](https://evil-hallucinated.example/paper.pdf) and [Official Docs](https://docs.example.com/v1).";
+      "Feature A is supported [S1]. Unverified claim [S99]. See [Fake Paper](https://evil-hallucinated.example/paper.pdf). Reference [Official Docs](https://docs.example.com/v1) [S1].";
 
     const validated = validateAndNormalizeReportCitations({
       reportMarkdown: rawReport,

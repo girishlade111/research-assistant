@@ -43,6 +43,7 @@ export interface ResearchRepository extends DailyCapChecker {
     >
   ): void;
   tryAcquireLease(researchId: string, workerId: string, leaseMs: number): boolean;
+  isLeaseOwner(researchId: string, workerId: string): boolean;
   requestCancel(researchId: string): boolean;
   isCancelRequested(researchId: string): boolean;
   listStaleRuns(nowIso: string): ResearchRunRecord[];
@@ -458,6 +459,14 @@ export class SqliteResearchRepository implements ResearchRepository {
     });
   }
 
+  isLeaseOwner(researchId: string, workerId: string): boolean {
+    const row = this.db
+      .prepare("SELECT worker_id FROM research_runs WHERE id = ?")
+      .get(researchId);
+    if (!row) return false;
+    return row.worker_id === null || String(row.worker_id) === workerId;
+  }
+
   requestCancel(researchId: string): boolean {
     const now = new Date().toISOString();
     const res = this.db
@@ -763,7 +772,7 @@ export class SqliteResearchRepository implements ResearchRepository {
          VALUES (?, ?, ?, ?, ?)`
       );
       for (const c of contradictions) {
-        stmt.run(researchId, c.id, c.subject, c.resolved ? 1 : 0, JSON.stringify(c));
+        stmt.run(c.id, researchId, c.subject, c.resolved ? 1 : 0, JSON.stringify(c));
       }
     });
   }

@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type { CrawledDocument, Evidence, ResearchClaim } from "../types";
+import { extractQuantities } from "../verify/numerical";
 
 function normalizeClaimText(text: string): string {
   return text
@@ -118,6 +119,18 @@ function extractContextMetadata(ev: Evidence): ResearchClaim["contextMetadata"] 
  * tracking multi-source corroboration and source independence via content hashes,
  * domain clustering, and 5-gram shingle similarity.
  */
+function haveIncompatibleNumbers(a: string, b: string): boolean {
+  const numsA = extractQuantities(a);
+  const numsB = extractQuantities(b);
+  for (const na of numsA) {
+    const matchB = numsB.find((nb) => nb.normalizedUnit === na.normalizedUnit);
+    if (matchB && Math.abs(na.normalizedValue - matchB.normalizedValue) > 1e-6) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function buildClaimRegistry(
   evidenceList: Evidence[],
   documents: CrawledDocument[]
@@ -132,7 +145,8 @@ export function buildClaimRegistry(
     const existing = claims.find(
       (c) =>
         c.researchQuestionId === ev.researchQuestionId &&
-        tokenJaccard(c.text, ev.claimText) >= 0.72
+        tokenJaccard(c.text, ev.claimText) >= 0.72 &&
+        !haveIncompatibleNumbers(c.text, ev.claimText)
     );
 
     if (existing) {

@@ -203,6 +203,7 @@ export async function generateGroundedReport(params: {
         temperature: 0.25,
         apiKeys: params.apiKeys,
         signal: params.signal,
+        onHttpAttempt: () => params.budget.tryConsumeRetryHttpAttempt(true),
       });
       params.budget.commitAiCall(response);
 

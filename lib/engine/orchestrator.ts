@@ -36,6 +36,7 @@ import { runSemanticVerification } from "./verify/semantic-support";
 import { detectContradictions } from "./verify/contradictions";
 import { decideNextResearchRound, evaluateResearchCoverage } from "./research/coverage";
 import { generateGroundedReport } from "./report/writer";
+import { runReportQualityGate } from "./report/quality-gate";
 import type { ResearchRepository } from "./run/store";
 import { getResearchEventHub } from "./run/events";
 import { isRunCancelled } from "./run/cancellation";
@@ -73,6 +74,7 @@ export function isPermittedTransition(from: ResearchState, to: ResearchState): b
 export interface OrchestratorInput {
   researchId: string;
   sessionId: string;
+  workerId?: string;
   query: string;
   workflowMode: WorkflowMode;
   mode: SearchMode;
@@ -153,6 +155,11 @@ export async function runDeepResearchOrchestrator(
   };
 
   const checkCancelled = () => {
+    if (input.workerId && !repository.isLeaseOwner(researchId, input.workerId)) {
+      throw new ResearchError("Lost worker lease ownership (fenced)", "worker_failure", {
+        retryable: false,
+      });
+    }
     if (isRunCancelled(repository, researchId, signal)) {
       throw new ResearchError("Research cancelled by user", "research_cancelled", {
         retryable: false,
@@ -555,11 +562,18 @@ export async function runDeepResearchOrchestrator(
         // 5. REFLECTING
         checkCancelled();
         transitionTo("REFLECTING");
+        const roundSourceBundle = buildSourcesForPersistence(
+          stateData.discoveredResults,
+          stateData.crawledDocuments,
+          stateData.evidence,
+          files
+        );
         const coverage = evaluateResearchCoverage({
           plan,
           evidence: stateData.evidence,
           claims: stateData.claims,
           contradictions: stateData.contradictions,
+          credibilities: roundSourceBundle.credibilities,
         });
 
         emit("round_completed", {
@@ -699,8 +713,38 @@ export async function runDeepResearchOrchestrator(
     const bibliographyMd = buildProgrammaticBibliography(finalSourceBundle.sources);
     const fullMarkdown = [generated.markdown, bibliographyMd].filter(Boolean).join("\n\n");
 
-    const finalState: TerminalResearchState =
-      partialReason || stateData.isDegradedSearch ? "PARTIAL" : "COMPLETED";
+    const finalCoverage = evaluateResearchCoverage({
+      plan,
+      evidence: stateData.evidence,
+      claims: stateData.claims,
+      contradictions: stateData.contradictions,
+      credibilities: finalSourceBundle.credibilities,
+    });
+
+    const qualityGate = runReportQualityGate({
+      reportMarkdown: fullMarkdown,
+      intent,
+      plan,
+      sources: finalSourceBundle.sources,
+      evidence: stateData.evidence,
+      claims: stateData.claims,
+      contradictions: stateData.contradictions,
+      coverage: effectiveWebSearch ? finalCoverage : undefined,
+      citationValidation: generated.citationValidation,
+      existingPartialReason: partialReason,
+      isDegradedSearch: stateData.isDegradedSearch,
+    });
+
+    for (const qNote of qualityGate.notes) {
+      if (!stateData.limitations.includes(qNote)) {
+        stateData.limitations.push(qNote);
+      }
+    }
+
+    const finalState: TerminalResearchState = qualityGate.status;
+    if (finalState === "PARTIAL" && !partialReason) {
+      partialReason = qualityGate.notes[0] ?? "Partial research coverage or verification limitations";
+    }
     transitionTo(finalState, {
       partialReason,
       completedAt: new Date().toISOString(),
@@ -753,6 +797,8 @@ export async function runDeepResearchOrchestrator(
         limitations: stateData.limitations,
         budgetUsage: finalBudget,
         citationValidation: generated.citationValidation,
+        qualityGatePassed: qualityGate.passed,
+        qualityNotes: qualityGate.notes,
         generatedAt: new Date().toISOString(),
         query,
       },

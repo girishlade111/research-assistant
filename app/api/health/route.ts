@@ -24,20 +24,22 @@ export async function GET() {
     {
       status: healthy ? "ok" : "degraded",
       timestamp: new Date().toISOString(),
-      database: dbHealth,
-      providers,
+      database: {
+        healthy: dbHealth.healthy,
+      },
+      providers: {
+        anyConfigured: providers.anyConfigured,
+      },
       search: {
         searxng: {
           healthy: searxng.healthy,
           latencyMs: searxng.latencyMs,
-          ...(searxng.error ? { error: searxng.error } : {}),
         },
       },
       crawler: {
         crawl4ai: {
           healthy: crawl4ai.healthy,
           latencyMs: crawl4ai.latencyMs,
-          ...(crawl4ai.error ? { error: crawl4ai.error } : {}),
         },
       },
       worker: {

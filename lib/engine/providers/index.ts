@@ -30,6 +30,7 @@ export interface GenerateAIResponseArgs {
   timeoutMs?: number;
   jsonMode?: boolean;
   signal?: AbortSignal;
+  onHttpAttempt?: (info: { model: string; provider: string; attempt: number }) => boolean;
 }
 
 export async function generateAIResponse({
@@ -44,6 +45,7 @@ export async function generateAIResponse({
   timeoutMs,
   jsonMode,
   signal,
+  onHttpAttempt,
 }: GenerateAIResponseArgs): Promise<LLMResponse> {
   const registered = findModel(model);
   const env = getEngineEnvConfig();
@@ -66,6 +68,7 @@ export async function generateAIResponse({
     timeoutMs: timeoutMs ?? env.llmTimeoutMs,
     jsonMode: Boolean(jsonMode && (registered?.supports_json_mode ?? provider === "openrouter")),
     signal,
+    onHttpAttempt,
   };
 
   if (provider === "nvidia") {
@@ -163,6 +166,9 @@ export async function completeStructuredJson<T>(
         temperature: opts.temperature ?? 0.15,
         jsonMode: true,
         signal: opts.signal,
+        onHttpAttempt: opts.budget
+          ? () => opts.budget!.tryConsumeRetryHttpAttempt(Boolean(opts.forSynthesis))
+          : undefined,
       });
       opts.budget?.commitAiCall(response);
 

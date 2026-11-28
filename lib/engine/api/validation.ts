@@ -98,14 +98,7 @@ export function requireAuthorizedRun(
       retryable: false,
     });
   }
-  if (run.sessionId !== access.sessionId && !access.isLocalDevMode) {
-    throw new ResearchError("Access denied to this research job", "unauthorized", {
-      statusCode: 403,
-      retryable: false,
-    });
-  }
-  // In local dev mode, allow owner session OR same local dev cookie if run was created in local dev
-  if (run.sessionId !== access.sessionId && !run.sessionId.startsWith("dev_")) {
+  if (run.sessionId !== access.sessionId) {
     throw new ResearchError("Access denied to this research job", "unauthorized", {
       statusCode: 403,
       retryable: false,

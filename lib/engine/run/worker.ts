@@ -152,6 +152,7 @@ export function launchWorkerExecution(
       const result = await runDeepResearchOrchestrator({
         researchId: run.id,
         sessionId: run.sessionId,
+        workerId: WORKER_ID,
         query: run.query,
         workflowMode: run.workflowMode,
         mode: run.mode,

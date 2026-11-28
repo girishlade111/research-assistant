@@ -253,6 +253,23 @@ const FREE_MODEL_ROTATION = [
   "openai/gpt-oss-120b:free",
 ];
 
+async function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    throw new ResearchError("Request cancelled", "research_cancelled", { retryable: false });
+  }
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new ResearchError("Request cancelled", "research_cancelled", { retryable: false }));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 export async function openrouterWithRetry(
   apiKey: string,
   options: LLMRequestOptions,
@@ -261,6 +278,22 @@ export async function openrouterWithRetry(
   let lastError: ResearchError | null = null;
 
   for (let attempt = 0; attempt <= RETRY_CONFIG.maxRetries; attempt++) {
+    if (attempt > 0 && options.onHttpAttempt) {
+      const allowed = options.onHttpAttempt({
+        model: options.model,
+        provider: "openrouter",
+        attempt,
+      });
+      if (!allowed) {
+        throw (
+          lastError ??
+          new ResearchError("Model call budget exhausted during retry", "budget_exhausted", {
+            provider: "openrouter",
+            retryable: false,
+          })
+        );
+      }
+    }
     try {
       if (options.stream && onChunk) {
         return await openrouterStream(apiKey, options, onChunk);
@@ -279,7 +312,17 @@ export async function openrouterWithRetry(
 
       if (lastError.statusCode === 429 || lastError.kind === "provider_rate_limit") {
         const alternates = FREE_MODEL_ROTATION.filter((m) => m !== options.model);
+        let rotAttempt = 0;
         for (const alternateModel of alternates) {
+          rotAttempt += 1;
+          if (options.onHttpAttempt) {
+            const allowed = options.onHttpAttempt({
+              model: alternateModel,
+              provider: "openrouter",
+              attempt: rotAttempt,
+            });
+            if (!allowed) break;
+          }
           try {
             const altOptions = { ...options, model: alternateModel };
             if (altOptions.stream && onChunk) {
@@ -308,7 +351,7 @@ export async function openrouterWithRetry(
         RETRY_CONFIG.baseDelayMs * Math.pow(2, attempt) + jitter,
         RETRY_CONFIG.maxDelayMs
       );
-      await new Promise((r) => setTimeout(r, delay));
+      await sleepWithSignal(delay, options.signal);
     }
   }
 

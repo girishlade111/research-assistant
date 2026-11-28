@@ -190,3 +190,34 @@ export function attachSessionCookie(res: NextResponse | Response, access: Access
 export function resetRateLimitBucketsForTest(): void {
   rateBuckets.clear();
 }
+
+export function createOperatorSessionCookieHeader(secretAttempt: string): {
+  valid: boolean;
+  setCookieHeader?: string;
+} {
+  const env = getEngineEnvConfig();
+  const isProd = process.env.NODE_ENV === "production";
+  const configured = env.accessSecret;
+
+  if (!configured) {
+    return { valid: false };
+  }
+  if (!timingSafeEqualStr(secretAttempt.trim(), configured)) {
+    return { valid: false };
+  }
+
+  const sessionId = `op_${crypto.createHash("sha256").update(configured).digest("hex").slice(0, 16)}`;
+  const signed = signSessionId(sessionId, configured);
+  const secureFlag = isProd ? "; Secure" : "";
+  const setCookieHeader = `${SESSION_COOKIE_NAME}=${encodeURIComponent(
+    signed
+  )}; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800${secureFlag}`;
+
+  return { valid: true, setCookieHeader };
+}
+
+export function clearOperatorSessionCookieHeader(): string {
+  const isProd = process.env.NODE_ENV === "production";
+  const secureFlag = isProd ? "; Secure" : "";
+  return `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secureFlag}`;
+}
