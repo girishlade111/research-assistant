@@ -6,13 +6,11 @@ import type {
 import { OPENROUTER_BASE_URL, RETRY_CONFIG } from "../config";
 import { ResearchError } from "../errors";
 
-// ── Request Helper ─────────────────────────────────────────────
-
 function buildHeaders(apiKey: string): Record<string, string> {
   return {
     "Content-Type": "application/json",
     Authorization: `Bearer ${apiKey}`,
-    "HTTP-Referer": "https://research-agent.app",
+    "HTTP-Referer": process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000",
     "X-Title": "ResAgent",
   };
 }
@@ -29,36 +27,40 @@ function buildBody(options: LLMRequestOptions) {
 }
 
 function handleErrorStatus(status: number): ResearchError {
-  if (status === 429)
+  if (status === 429) {
     return new ResearchError("OpenRouter rate limit exceeded", "rate_limit", {
       provider: "openrouter",
       statusCode: 429,
     });
-  if (status === 401 || status === 403)
+  }
+  if (status === 401 || status === 403) {
     return new ResearchError("OpenRouter API key invalid", "auth", {
       provider: "openrouter",
       statusCode: status,
     });
-  if (status === 402)
+  }
+  if (status === 402) {
     return new ResearchError("OpenRouter credits exhausted", "rate_limit", {
       provider: "openrouter",
       statusCode: 402,
     });
+  }
   return new ResearchError(`OpenRouter API error: ${status}`, "provider_down", {
     provider: "openrouter",
     statusCode: status,
   });
 }
 
-// ── Timeout Helper ────────────────────────────────────────────
+const DEFAULT_TIMEOUT_MS = 90_000;
 
-const DEFAULT_TIMEOUT_MS = 90_000; // 90 seconds — agents generate large JSON outputs
-
-function makeSignal(timeoutMs?: number): AbortSignal {
-  return AbortSignal.timeout(timeoutMs ?? DEFAULT_TIMEOUT_MS);
+function makeSignal(timeoutMs?: number, externalSignal?: AbortSignal): AbortSignal {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  if (!externalSignal) return timeoutSignal;
+  if (typeof AbortSignal.any === "function") {
+    return AbortSignal.any([timeoutSignal, externalSignal]);
+  }
+  return externalSignal;
 }
-
-// ── Non-Streaming Completion ───────────────────────────────────
 
 export async function openrouterComplete(
   apiKey: string,
@@ -68,14 +70,12 @@ export async function openrouterComplete(
     method: "POST",
     headers: buildHeaders(apiKey),
     body: JSON.stringify(buildBody({ ...options, stream: false })),
-    signal: makeSignal(options.timeoutMs),
+    signal: makeSignal(options.timeoutMs, options.signal),
   });
 
   if (!res.ok) throw handleErrorStatus(res.status);
 
   const data = await res.json();
-
-  // OpenRouter may return error in body even with 200
   if (data.error) {
     throw new ResearchError(
       `OpenRouter: ${data.error.message ?? data.error}`,
@@ -94,11 +94,9 @@ export async function openrouterComplete(
       prompt_tokens: data.usage?.prompt_tokens ?? 0,
       completion_tokens: data.usage?.completion_tokens ?? 0,
       total_tokens: data.usage?.total_tokens ?? 0,
-    }
+    },
   };
 }
-
-// ── Streaming Completion ───────────────────────────────────────
 
 export async function openrouterStream(
   apiKey: string,
@@ -109,11 +107,13 @@ export async function openrouterStream(
     method: "POST",
     headers: buildHeaders(apiKey),
     body: JSON.stringify(buildBody({ ...options, stream: true })),
-    signal: makeSignal(options.timeoutMs ?? 60_000),
+    signal: makeSignal(options.timeoutMs ?? 90_000, options.signal),
   });
 
   if (!res.ok) throw handleErrorStatus(res.status);
-  if (!res.body) throw new ResearchError("No response body for stream", "network", { provider: "openrouter" });
+  if (!res.body) {
+    throw new ResearchError("No response body for stream", "network", { provider: "openrouter" });
+  }
 
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
@@ -147,7 +147,7 @@ export async function openrouterStream(
             onChunk(delta, false);
           }
         } catch {
-          // skip malformed chunks
+          // skip partial JSON chunk
         }
       }
     }
@@ -159,11 +159,9 @@ export async function openrouterStream(
     content: fullContent,
     model_used: options.model,
     provider: "openrouter",
-    usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 }
+    usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
   };
 }
-
-// ── Free model rotation for 429 rate limits ──────────────────
 
 const FREE_MODEL_ROTATION = [
   "z-ai/glm-4.5-air:free",
@@ -172,8 +170,6 @@ const FREE_MODEL_ROTATION = [
   "nvidia/nemotron-3-super-120b-a12b:free",
   "openai/gpt-oss-120b:free",
 ];
-
-// ── Retry Wrapper ──────────────────────────────────────────────
 
 export async function openrouterWithRetry(
   apiKey: string,
@@ -189,16 +185,15 @@ export async function openrouterWithRetry(
       }
       return await openrouterComplete(apiKey, options);
     } catch (err) {
+      if (options.signal?.aborted) throw err;
       lastError =
         err instanceof ResearchError
           ? err
           : new ResearchError(String(err), "unknown", { provider: "openrouter" });
 
-      // On 429: rotate through ALL alternate free models
       if (lastError.statusCode === 429 || lastError.kind === "rate_limit") {
-        const alternates = FREE_MODEL_ROTATION.filter(m => m !== options.model);
+        const alternates = FREE_MODEL_ROTATION.filter((m) => m !== options.model);
         for (const alternateModel of alternates) {
-          console.warn(`[OpenRouter] 429 on ${options.model} — trying ${alternateModel}`);
           try {
             const altOptions = { ...options, model: alternateModel };
             if (altOptions.stream && onChunk) {
@@ -206,10 +201,11 @@ export async function openrouterWithRetry(
             }
             return await openrouterComplete(apiKey, altOptions);
           } catch (altErr) {
-            const altError = altErr instanceof ResearchError
-              ? altErr
-              : new ResearchError(String(altErr), "unknown", { provider: "openrouter" });
-            console.warn(`[OpenRouter] ${alternateModel} failed (${altError.kind})`);
+            if (options.signal?.aborted) throw altErr;
+            const altError =
+              altErr instanceof ResearchError
+                ? altErr
+                : new ResearchError(String(altErr), "unknown", { provider: "openrouter" });
             lastError = altError;
             if (altError.statusCode !== 429 && altError.kind !== "rate_limit") break;
           }
@@ -228,49 +224,4 @@ export async function openrouterWithRetry(
   }
 
   throw lastError ?? new ResearchError("OpenRouter: all retries exhausted", "unknown", { provider: "openrouter" });
-}
-
-export async function callOpenRouterModel(params: {
-  modelId: string;
-  systemPrompt: string;
-  userMessage: string;
-  temperature?: number;
-  maxTokens?: number;
-}): Promise<{ content: string; tokensUsed: number }> {
-
-  const apiKey = process.env.OPENROUTER_API_KEY;
-  if (!apiKey) throw Object.assign(new Error('OpenRouter API key missing'), { status: 401 });
-
-  const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${apiKey}`,
-      'HTTP-Referer': process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000',
-      'X-Title': 'ResAgent Research Assistant'
-    },
-    body: JSON.stringify({
-      model: params.modelId,
-      messages: [
-        { role: 'system', content: params.systemPrompt },
-        { role: 'user', content: params.userMessage }
-      ],
-      temperature: params.temperature ?? 0.3,
-      max_tokens: params.maxTokens ?? 8192
-    })
-  });
-
-  if (!response.ok) {
-    const errorBody = await response.json().catch(() => ({}));
-    const err = new Error(`OpenRouter API error: ${response.status}`) as Error & { status?: number; body?: unknown };
-    err.status = response.status;
-    err.body = errorBody;
-    throw err;
-  }
-
-  const data = await response.json();
-  return {
-    content: data.choices?.[0]?.message?.content || '',
-    tokensUsed: data.usage?.total_tokens || 0
-  };
 }
