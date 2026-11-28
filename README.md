@@ -1,27 +1,27 @@
 # ResAgent — Evidence-Grounded Deep Research Engine
 
-ResAgent is a Next.js 16 + TypeScript Deep Research application backed by self-hosted **SearXNG** web search, self-hosted **Crawl4AI** webpage extraction, **NVIDIA NIM** and **OpenRouter** AI providers, and a deterministic TypeScript research orchestrator with SQLite persistence.
+ResAgent is a Next.js 16 + TypeScript Deep Research application backed by self-hosted **SearXNG** web search, self-hosted **Crawl4AI** webpage extraction, server-side **PDF** extraction (`pdfjs-dist`), academic metadata augmentation (**arXiv**, **Crossref**, **OpenAlex**), **NVIDIA NIM** and **OpenRouter** AI providers, and a deterministic TypeScript research orchestrator with SQLite persistence.
 
 ## Architecture Overview
 
 ```
 Next.js 16 Frontend (React 19, Tailwind CSS 4, Base UI, Framer Motion)
-        │  SSE (id + event replay, heartbeats, cooperative cancel)
+        │  SSE (id + event replay, heartbeats, cooperative cancel, 401 auth modal)
         ▼
-Next.js App Router API (/api/research, /api/research/:id/*, /api/health)
-        │  Auth + Same-Origin + Rate Limiting + Zod Validation
+Next.js App Router API (/api/auth/session, /api/research, /api/research/:id/*, /api/health)
+        │  HMAC Cookie/Bearer Auth + Same-Origin + Rate Limiting + Zod Validation
         ▼
-Background Worker & SQLite Repository (lib/engine/run/worker.ts, store.ts)
+Background Worker & SQLite Repository (lib/engine/run/worker.ts, store.ts, instrumentation.ts)
         │
         ▼
 Deterministic Research Orchestrator (lib/engine/orchestrator.ts)
   ├── Intent & Structured Planner   (lib/engine/research/intent.ts, planner.ts)
-  ├── SearXNG Metasearch Client     (lib/engine/search/searxng.ts)
-  ├── SSRF Defense + Crawl4AI       (lib/engine/fetch/url-security.ts, crawl4ai.ts)
+  ├── SearXNG + Academic Discovery  (lib/engine/search/searxng.ts, academic.ts)
+  ├── SSRF Defense + Egress Fetch   (lib/engine/fetch/url-security.ts, crawl4ai.ts, pdf-extractor.ts)
   ├── Evidence & Claim Registry     (lib/engine/extract/evidence.ts, claims.ts)
   ├── 3-Layer Fact Verification     (lib/engine/verify/citations.ts, semantic-support.ts, contradictions.ts)
   ├── Centralized Budget Manager    (lib/engine/budget/tracker.ts)
-  └── Grounded Report Synthesis     (lib/engine/report/writer.ts)
+  └── Grounded Report & QualityGate (lib/engine/report/writer.ts, quality-gate.ts)
 ```
 
 ## Infrastructure & Local Development
@@ -65,6 +65,7 @@ npm run build      # Production standalone build
 
 ## API Endpoints
 
+- `POST /api/auth/session` / `GET` / `DELETE`: Operator session login/check/logout via `HttpOnly` signed cookie.
 - `POST /api/research`: Validates request, enforces auth/rate limits, executes `chat`/`planning` fast-path or enqueues a persistent Deep Research job and streams SSE.
 - `GET /api/research/:id`: Returns run state, plan, and budget usage.
 - `GET /api/research/:id/stream`: Replays persisted events from `Last-Event-ID` / `?afterSeq=` and attaches to active SSE updates.
@@ -73,10 +74,10 @@ npm run build      # Production standalone build
 - `POST /api/research/:id/cancel`: Triggers cooperative cancellation.
 - `POST /api/research/:id/resume`: Resumes an interrupted non-terminal run from its latest SQLite checkpoint.
 - `GET /api/research/history`: Lists persisted research runs for the authenticated session.
-- `GET /api/health`: Reports SQLite, provider configuration, SearXNG, and Crawl4AI health.
+- `GET /api/health`: Reports SQLite, provider configuration, SearXNG, and Crawl4AI health without exposing local paths or secrets.
 
-## Supported Deployment Topology & Known Limitations
+## Implementation & Verification Status
 
-- **Supported**: Single-instance long-lived Node.js process (`npm run start` or `Dockerfile`) with local SQLite storage and Docker Compose sidecar services.
-- **Not Supported**: Short-timeout serverless functions (e.g., 10s–60s serverless edge/lambda handlers) for multi-minute background research workers.
-- **Future Roadmap (Not Yet Implemented)**: PostgreSQL repository implementation, remote S3 artifact storage, multi-user OAuth, and containerized Playwright PDF rendering.
+- `IMPLEMENTED` & `AUTOMATED-TEST-VERIFIED`: Orchestrator state machine, SearXNG/Crawl4AI/PDF/academic adapters, `egressFetch` proxy tunneling, SSRF/DNS/prompt-injection defenses, 3-layer verification, contradiction detection, budgets, SQLite repository + startup worker recovery + lease fencing, operator auth, SSE replay, and exports.
+- `IMPLEMENTED BUT NOT LIVE-VERIFIED`: Docker Compose (`egress-proxy`, `searxng`, `crawl4ai`) and live NVIDIA/OpenRouter LLM calls (pending Docker runtime and API keys on host).
+- `PLANNED` / `UNSUPPORTED`: PostgreSQL `ResearchRepository` driver (`PLANNED`), multi-user OAuth (`PLANNED`), short-timeout serverless deployment (`UNSUPPORTED`).

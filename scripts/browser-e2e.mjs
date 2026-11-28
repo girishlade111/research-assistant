@@ -6,7 +6,7 @@ import path from "node:path";
 import { chromium } from "playwright-core";
 
 const CHROME_PATH = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
-const APP_PORT = 3119;
+const APP_PORT = 3121;
 const BASE_URL = `http://127.0.0.1:${APP_PORT}`;
 
 async function waitForServer(url, timeoutMs = 20_000) {
@@ -31,8 +31,7 @@ async function main() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "resagent-e2e-"));
   const dbPath = path.join(tmpDir, "e2e.db");
 
-  // Local mock SearXNG + Crawl4AI + Squid-style HTTP proxy server
-  const mockInfra = http.createServer(async (req, res) => {
+  const mockInfra = http.createServer((req, res) => {
     const reqUrl = new URL(req.url || "/", "http://127.0.0.1");
     if (reqUrl.pathname === "/search") {
       res.writeHead(200, { "content-type": "application/json" });
@@ -92,24 +91,27 @@ async function main() {
   const infraAddr = mockInfra.address();
   const infraUrl = `http://127.0.0.1:${infraAddr.port}`;
 
-  // Start Next.js production server (next start) on isolated port + temp DB
-  const nextProc = spawn("npx", ["next", "start", "-p", String(APP_PORT), "-H", "127.0.0.1"], {
-    cwd: process.cwd(),
-    shell: true,
-    stdio: ["ignore", "pipe", "pipe"],
-    env: {
-      ...process.env,
-      NODE_ENV: "production",
-      PORT: String(APP_PORT),
-      RESEARCH_DATABASE_PATH: dbPath,
-      RESEARCH_ACCESS_SECRET: "e2e-test-operator-secret",
-      RESEARCH_DEV_ALLOW_UNAUTHENTICATED: "false",
-      SEARXNG_URL: infraUrl,
-      CRAWL4AI_URL: infraUrl,
-      RESEARCH_CRAWL_REQUIRE_EGRESS_PROXY: "false",
-      NVIDIA_API_KEY: "nvapi-e2e-placeholder-not-real",
-    },
-  });
+  const nextBin = path.join(process.cwd(), "node_modules", "next", "dist", "bin", "next");
+  const nextProc = spawn(
+    process.execPath,
+    [nextBin, "start", "-p", String(APP_PORT), "-H", "127.0.0.1"],
+    {
+      cwd: process.cwd(),
+      stdio: ["ignore", "pipe", "pipe"],
+      env: {
+        ...process.env,
+        NODE_ENV: "production",
+        PORT: String(APP_PORT),
+        RESEARCH_DATABASE_PATH: dbPath,
+        RESEARCH_ACCESS_SECRET: "e2e-test-operator-secret",
+        RESEARCH_DEV_ALLOW_UNAUTHENTICATED: "false",
+        SEARXNG_URL: infraUrl,
+        CRAWL4AI_URL: infraUrl,
+        RESEARCH_CRAWL_REQUIRE_EGRESS_PROXY: "false",
+        NVIDIA_API_KEY: "nvapi-e2e-placeholder-not-real",
+      },
+    }
+  );
 
   const consoleErrors = [];
   const pageErrors = [];
@@ -134,25 +136,24 @@ async function main() {
       page.on("pageerror", (err) => pageErrors.push(err.message));
       page.on("securitypolicyviolation", (e) => cspViolations.push(e.violatedDirective));
 
-      await page.goto(BASE_URL, { waitUntil: "networkidle" });
+      await page.goto(BASE_URL, { waitUntil: "domcontentloaded" });
+      console.log("TITLE:", await page.title(), "CONSOLE_ERRS:", consoleErrors, "PAGE_ERRS:", pageErrors, "CSP:", cspViolations);
+      await page.getByRole("heading", { name: "What can I help with?" }).waitFor({ timeout: 15000 });
 
-      // Hero heading must render
-      await page.getByRole("heading", { name: "What can I help with?" }).waitFor();
-
-      // Operator auth dialog should open because /api/research/history returned 401
+      // Operator auth dialog opens on 401
       const secretInput = page.getByLabel("Operator access secret");
       await secretInput.waitFor({ timeout: 8000 });
       await secretInput.fill("e2e-test-operator-secret");
       await page.getByRole("button", { name: "Unlock session" }).click();
       await secretInput.waitFor({ state: "detached", timeout: 8000 });
 
-      // Verify Model Selector & Search Controls preserve UI
+      // Model Selector check
       await page.getByRole("button", { name: /ResAgent Auto/i }).click();
       await page.getByText("Llama 3.3 70B (Free)").waitFor();
       await page.keyboard.press("Escape");
 
-      // Verify Web Search toggle
-      const searchToggle = page.getByRole("button", { name: /Search/i });
+      // Web Search toggle check
+      const searchToggle = page.getByRole("button", { name: "Search", exact: true });
       const pressedBefore = await searchToggle.getAttribute("aria-pressed");
       await searchToggle.click();
       const pressedAfter = await searchToggle.getAttribute("aria-pressed");
@@ -161,14 +162,28 @@ async function main() {
       }
       await searchToggle.click();
 
-      // Verify legal page navigation & back
-      await page.goto(`${BASE_URL}/privacy-policy`, { waitUntil: "networkidle" });
-      await page.goto(`${BASE_URL}/about-us`, { waitUntil: "networkidle" });
-      await page.goto(BASE_URL, { waitUntil: "networkidle" });
+      // Run an actual Research flow through SSE -> SearXNG -> Crawl4AI -> Evidence -> Verified Sources
+      await page.getByRole("button", { name: "Research AI agent patterns" }).click();
+      const sourcesToggle = page.getByRole("button", { name: /Sources \(1\)/i });
+      await sourcesToggle.waitFor({ timeout: 25000 });
+      await sourcesToggle.click();
+      await page.getByRole("button", { name: /Next\.js App Router Documentation/i }).click();
+      await page.getByRole("link", { name: /Visit source/i }).waitFor({ timeout: 5000 });
+      await page.keyboard.press("Escape");
 
-      // 2. Mobile 375x812 overflow & responsive layout check
+      // Reload page and confirm persisted history restores in sidebar
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await page.getByText(/Compare single-agent step-by-step execution/i).first().waitFor({ timeout: 10000 });
+
+      // Legal pages check
+      await page.goto(`${BASE_URL}/privacy-policy`, { waitUntil: "domcontentloaded" });
+      await page.goto(`${BASE_URL}/about-us`, { waitUntil: "domcontentloaded" });
+      await page.goto(BASE_URL, { waitUntil: "domcontentloaded" });
+
+      // 2. Mobile 375x812 overflow check
       const mobilePage = await browser.newPage({ viewport: { width: 375, height: 812 } });
-      await mobilePage.goto(BASE_URL, { waitUntil: "networkidle" });
+      await mobilePage.goto(BASE_URL, { waitUntil: "domcontentloaded" });
+      await mobilePage.getByRole("heading", { name: "What can I help with?" }).waitFor({ timeout: 10000 });
       const overflow = await mobilePage.evaluate(
         () => document.documentElement.scrollWidth > document.documentElement.clientWidth
       );
@@ -176,6 +191,12 @@ async function main() {
         throw new Error("Detected horizontal overflow on 375px mobile viewport");
       }
       await mobilePage.close();
+
+      if (pageErrors.length > 0 || cspViolations.length > 0) {
+        throw new Error(
+          `Browser runtime errors: pageErrors=${JSON.stringify(pageErrors)} csp=${JSON.stringify(cspViolations)}`
+        );
+      }
 
       console.log(
         JSON.stringify({
@@ -186,19 +207,19 @@ async function main() {
           mobileHorizontalOverflow: overflow,
         })
       );
-
-      if (pageErrors.length > 0 || cspViolations.length > 0) {
-        throw new Error(
-          `Browser runtime errors: pageErrors=${JSON.stringify(pageErrors)} csp=${JSON.stringify(cspViolations)}`
-        );
-      }
     } finally {
       await browser.close();
     }
   } finally {
-    nextProc.kill("SIGTERM");
+    const exitPromise = new Promise((resolve) => nextProc.once("exit", resolve));
+    nextProc.kill();
+    await Promise.race([exitPromise, new Promise((r) => setTimeout(r, 3000))]);
     mockInfra.close();
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    try {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    } catch {
+      // ignore Windows transient handle release delay
+    }
   }
 }
 
