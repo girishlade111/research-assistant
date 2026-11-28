@@ -1,190 +1,225 @@
-import type { SearchResult, SearchOptions, ApiKeys } from "./types";
-import { nvidiaComplete } from "./providers/nvidia";
-import { openrouterComplete } from "./providers/openrouter";
+import type { SearchOptions, SearchProvider, SearchResult } from "./types";
 
-// ── Search Result Parser ───────────────────────────────────────
-// Both NVIDIA and OpenRouter return generated text → parse into SearchResult[]
+const SEARCH_TIMEOUT_MS = 6000;
 
-function parseGeneratedResults(content: string, maxResults: number): SearchResult[] {
-  // Try JSON first
+function extractDomain(url: string): string {
   try {
-    const fence = content.match(/```(?:json)?\s*([\s\S]*?)```/);
-    const raw = fence ? fence[1] : content;
-    const parsed = JSON.parse(raw);
-    const items: unknown[] = Array.isArray(parsed) ? parsed : parsed.results ?? parsed.sources ?? [];
-    return items.slice(0, maxResults).map((r: unknown, i: number) => {
-      const item = r as Record<string, string>;
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+}
+
+function stripHtml(html: string): string {
+  return html
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+async function searchWikipedia(
+  query: string,
+  limit: number,
+  signal?: AbortSignal
+): Promise<SearchResult[]> {
+  try {
+    const url = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
+      query
+    )}&srlimit=${limit}&utf8=&format=json`;
+    const timeoutSignal = AbortSignal.timeout(SEARCH_TIMEOUT_MS);
+    const res = await fetch(url, {
+      headers: { "User-Agent": "ResAgent/1.0 (https://ladestack.in)" },
+      signal: signal && typeof AbortSignal.any === "function"
+        ? AbortSignal.any([timeoutSignal, signal])
+        : timeoutSignal,
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    const items = (data?.query?.search ?? []) as Array<{
+      title: string;
+      snippet: string;
+      pageid: number;
+    }>;
+
+    return items.map((item, idx) => {
+      const pageUrl = `https://en.wikipedia.org/wiki/${encodeURIComponent(
+        item.title.replace(/\s+/g, "_")
+      )}`;
       return {
-        title: item.title ?? `Source ${i + 1}`,
-        url: item.url ?? "",
-        snippet: item.snippet ?? item.summary ?? item.description ?? "",
-        domain: item.domain ?? extractDomain(item.url ?? ""),
-        relevanceScore: 1 - i * 0.08,
+        title: item.title,
+        url: pageUrl,
+        snippet: stripHtml(item.snippet),
+        domain: "en.wikipedia.org",
+        relevanceScore: Math.max(0.4, 0.92 - idx * 0.08),
       };
     });
   } catch {
-    // Fall back to line-by-line parsing of numbered lists
-    const lines = content.split("\n").filter(Boolean);
+    return [];
+  }
+}
+
+async function searchDuckDuckGo(
+  query: string,
+  limit: number,
+  signal?: AbortSignal
+): Promise<SearchResult[]> {
+  try {
+    const url = `https://api.duckduckgo.com/?q=${encodeURIComponent(
+      query
+    )}&format=json&no_html=1&skip_disambig=1`;
+    const timeoutSignal = AbortSignal.timeout(SEARCH_TIMEOUT_MS);
+    const res = await fetch(url, {
+      headers: { "User-Agent": "ResAgent/1.0" },
+      signal: signal && typeof AbortSignal.any === "function"
+        ? AbortSignal.any([timeoutSignal, signal])
+        : timeoutSignal,
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
     const results: SearchResult[] = [];
-    for (const line of lines) {
-      const urlMatch = line.match(/https?:\/\/[^\s)"<>]+/);
-      if (urlMatch) {
-        const url = urlMatch[0];
+
+    if (data.AbstractText && data.AbstractURL) {
+      results.push({
+        title: data.Heading || query,
+        url: data.AbstractURL,
+        snippet: String(data.AbstractText).slice(0, 320),
+        domain: extractDomain(data.AbstractURL),
+        relevanceScore: 0.96,
+      });
+    }
+
+    const related = Array.isArray(data.RelatedTopics) ? data.RelatedTopics : [];
+    for (const item of related) {
+      if (results.length >= limit) break;
+      if (item.FirstURL && item.Text) {
         results.push({
-          title: extractTitleFromUrl(url),
-          url,
-          snippet: line.replace(url, "").replace(/^\s*[\-\*\d.]+\s*/, "").trim().slice(0, 250),
-          domain: extractDomain(url),
-          relevanceScore: 1 - results.length * 0.08,
+          title: String(item.Text).split(" - ")[0].slice(0, 90),
+          url: item.FirstURL,
+          snippet: String(item.Text).slice(0, 300),
+          domain: extractDomain(item.FirstURL),
+          relevanceScore: Math.max(0.4, 0.88 - results.length * 0.06),
+        });
+      } else if (Array.isArray(item.Topics)) {
+        for (const sub of item.Topics) {
+          if (results.length >= limit) break;
+          if (sub.FirstURL && sub.Text) {
+            results.push({
+              title: String(sub.Text).split(" - ")[0].slice(0, 90),
+              url: sub.FirstURL,
+              snippet: String(sub.Text).slice(0, 300),
+              domain: extractDomain(sub.FirstURL),
+              relevanceScore: Math.max(0.4, 0.85 - results.length * 0.06),
+            });
+          }
+        }
+      }
+    }
+
+    return results.slice(0, limit);
+  } catch {
+    return [];
+  }
+}
+
+async function searchArxiv(
+  query: string,
+  limit: number,
+  signal?: AbortSignal
+): Promise<SearchResult[]> {
+  try {
+    const url = `https://export.arxiv.org/api/query?search_query=all:${encodeURIComponent(
+      query
+    )}&start=0&max_results=${limit}`;
+    const timeoutSignal = AbortSignal.timeout(SEARCH_TIMEOUT_MS);
+    const res = await fetch(url, {
+      headers: { "User-Agent": "ResAgent/1.0" },
+      signal: signal && typeof AbortSignal.any === "function"
+        ? AbortSignal.any([timeoutSignal, signal])
+        : timeoutSignal,
+    });
+    if (!res.ok) return [];
+    const xml = await res.text();
+
+    const entries = xml.split("<entry>").slice(1);
+    const results: SearchResult[] = [];
+    for (const entry of entries) {
+      const idMatch = entry.match(/<id>([\s\S]*?)<\/id>/);
+      const titleMatch = entry.match(/<title>([\s\S]*?)<\/title>/);
+      const summaryMatch = entry.match(/<summary>([\s\S]*?)<\/summary>/);
+      if (idMatch && titleMatch) {
+        const entryUrl = idMatch[1].trim();
+        results.push({
+          title: stripHtml(titleMatch[1]),
+          url: entryUrl,
+          snippet: summaryMatch ? stripHtml(summaryMatch[1]).slice(0, 320) : "",
+          domain: "arxiv.org",
+          relevanceScore: Math.max(0.5, 0.9 - results.length * 0.07),
         });
       }
-      if (results.length >= maxResults) break;
     }
-    return results;
+    return results.slice(0, limit);
+  } catch {
+    return [];
   }
 }
 
-function extractDomain(url: string): string {
-  try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return ""; }
-}
-
-function extractTitleFromUrl(url: string): string {
-  try {
-    const path = new URL(url).pathname;
-    const segments = path.split("/").filter(Boolean);
-    const last = segments[segments.length - 1] ?? "";
-    return last.replace(/[-_]/g, " ").replace(/\.\w+$/, "").trim() || extractDomain(url);
-  } catch { return url; }
-}
-
-// ── Search system prompt ───────────────────────────────────────
-
-function buildSearchMessages(query: string, searchTerms: string[], maxResults: number, mode: string) {
-  const termsText = searchTerms.length > 0 ? `\nOptimized search terms provided by upstream agent: ${searchTerms.join(", ")}\nUse these terms to find MORE SPECIFIC and RELEVANT sources.` : "";
-
-  const modeInstructions = {
-    deep: "Focus on academic papers, peer-reviewed journals, research institutions, and in-depth technical analysis. Prioritize: arxiv.org, scholar.google.com, nature.com, sciencedirect.com, ieee.org, acm.org.",
-    corpus: "Focus on scientific literature, systematic reviews, meta-analyses, and foundational research papers. Prioritize: arxiv.org, pubmed.ncbi.nlm.nih.gov, jstor.org, springer.com, wiley.com.",
-    pro: "Focus on authoritative professional sources: official documentation, industry reports, reputable news outlets, expert analyses, and government publications. Mix academic and practical sources.",
-  };
-
-  return [
-    {
-      role: "system" as const,
-      content: `You are a research source generator. Your job is to produce ${maxResults} highly relevant, diverse, and authoritative search result entries for the given research query.
-
-MODE: ${mode === "deep" ? "Academic/In-depth" : mode === "corpus" ? "Scientific Literature" : "Professional Research"}
-${modeInstructions[mode as keyof typeof modeInstructions] || modeInstructions.pro}
-${termsText}
-
-REQUIREMENTS FOR EACH SOURCE:
-- "title": A specific, descriptive title that clearly indicates what the source covers
-- "url": A realistic, well-formed URL from a real domain (e.g., https://en.wikipedia.org/wiki/Topic_Name, https://arxiv.org/abs/XXXX.XXXXX, https://docs.example.com/guide/topic)
-- "snippet": A detailed 2-4 sentence excerpt that provides SUBSTANTIVE information about the topic — include specific facts, data points, or key arguments. This snippet will be used by downstream research agents, so make it information-rich.
-- "domain": The domain name only (e.g., "arxiv.org", "wikipedia.org")
-
-SOURCE DIVERSITY REQUIREMENTS:
-- Include at least 2 different source types (e.g., encyclopedia, academic paper, official docs, news article, technical blog)
-- No more than 2 results from the same domain
-- Each snippet should cover a DIFFERENT aspect or dimension of the topic
-- Snippets must contain SPECIFIC information — not vague summaries
-
-Return ONLY a valid JSON array of exactly ${maxResults} objects. No markdown fences, no extra text.`,
-    },
-    {
-      role: "user" as const,
-      content: `Research query: "${query}"`,
-    },
-  ];
-}
-
-// ── NVIDIA-powered Search ──────────────────────────────────────
-// Uses a fast/balanced model to generate structured search results
-
-async function searchViaNvidia(
-  apiKey: string,
-  query: string,
-  searchTerms: string[],
-  maxResults: number,
-  mode: string
-): Promise<SearchResult[]> {
-  const response = await nvidiaComplete(apiKey, {
-    model: "abacusai/dracarys-llama-3.1-70b-instruct",   // fast, balanced
-    messages: buildSearchMessages(query, searchTerms, maxResults, mode),
-    maxTokens: 3000,
-    temperature: 0.4,
-  });
-  return parseGeneratedResults(response.content, maxResults);
-}
-
-// ── OpenRouter-powered Search ─────────────────────────────────
-// Uses Llama 3.3 70B (free) as primary; GLM-4.5 Air as secondary
-
-async function searchViaOpenRouter(
-  apiKey: string,
-  query: string,
-  searchTerms: string[],
-  maxResults: number,
-  mode: string
-): Promise<SearchResult[]> {
-  const response = await openrouterComplete(apiKey, {
-    model: "meta-llama/llama-3.3-70b-instruct:free",
-    messages: buildSearchMessages(query, searchTerms, maxResults, mode),
-    maxTokens: 3000,
-    temperature: 0.4,
-    jsonMode: true,
-  });
-  return parseGeneratedResults(response.content, maxResults);
-}
-
-// ── Public API: Search with Fallback ───────────────────────────
-// Primary: NVIDIA NIM → Fallback: OpenRouter
-
-export async function searchWithFallback(
+export async function searchWeb(
   options: SearchOptions,
-  apiKeys: ApiKeys
-): Promise<{ results: SearchResult[]; provider: "nvidia" | "openrouter" }> {
-  const { mode } = options;
-
-  // Primary: NVIDIA NIM search
-  if (apiKeys.nvidiaKey) {
-    try {
-      const results = await searchViaNvidia(
-        apiKeys.nvidiaKey,
-        options.enhanced_query || options.query,
-        options.search_terms || [],
-        options.maxResults,
-        mode
-      );
-      if (results.length > 0) {
-        console.log("[search-router] NVIDIA search OK:", results.length, "results");
-        return { results, provider: "nvidia" };
-      }
-    } catch (err) {
-      console.warn("[search-router] NVIDIA search failed, trying OpenRouter:", err);
-    }
+  signal?: AbortSignal
+): Promise<{ results: SearchResult[]; provider: SearchProvider }> {
+  const { query, mode, maxResults, searchTerms = [] } = options;
+  if (mode === "corpus" || maxResults <= 0) {
+    return { results: [], provider: "none" };
   }
 
-  // Fallback: OpenRouter search
-  if (apiKeys.openrouterKey) {
-    try {
-      const results = await searchViaOpenRouter(
-        apiKeys.openrouterKey,
-        options.enhanced_query || options.query,
-        options.search_terms || [],
-        options.maxResults,
-        mode
-      );
-      if (results.length > 0) {
-        console.log("[search-router] OpenRouter search OK:", results.length, "results");
-        return { results, provider: "openrouter" };
-      }
-    } catch (error) {
-      console.warn("[search-router] OpenRouter search failed:", error);
-    }
+  const effectiveQuery = searchTerms[0] || query;
+  const tasks: Promise<{ provider: SearchProvider; results: SearchResult[] }>[] = [
+    searchDuckDuckGo(effectiveQuery, Math.ceil(maxResults / 2), signal).then((results) => ({
+      provider: "duckduckgo" as const,
+      results,
+    })),
+    searchWikipedia(effectiveQuery, Math.ceil(maxResults / 2), signal).then((results) => ({
+      provider: "wikipedia" as const,
+      results,
+    })),
+  ];
+
+  if (mode === "deep" || mode === "pro") {
+    tasks.push(
+      searchArxiv(effectiveQuery, 3, signal).then((results) => ({
+        provider: "arxiv" as const,
+        results,
+      }))
+    );
   }
 
-  // Both failed — return empty
-  console.warn("[search-router] All search providers failed, returning empty");
-  return { results: [], provider: "openrouter" };
+  const settled = await Promise.allSettled(tasks);
+  const seenUrls = new Set<string>();
+  const combined: SearchResult[] = [];
+  let primaryProvider: SearchProvider = "none";
+
+  for (const outcome of settled) {
+    if (outcome.status !== "fulfilled") continue;
+    if (outcome.value.results.length > 0 && primaryProvider === "none") {
+      primaryProvider = outcome.value.provider;
+    }
+    for (const item of outcome.value.results) {
+      const normalized = item.url.toLowerCase().replace(/\/+$/, "");
+      if (!normalized || seenUrls.has(normalized)) continue;
+      seenUrls.add(normalized);
+      combined.push(item);
+      if (combined.length >= maxResults) break;
+    }
+    if (combined.length >= maxResults) break;
+  }
+
+  return {
+    results: combined,
+    provider: primaryProvider,
+  };
 }

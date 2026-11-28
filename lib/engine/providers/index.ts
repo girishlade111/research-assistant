@@ -14,6 +14,7 @@ export interface GenerateAIResponseArgs {
   temperature?: number;
   timeoutMs?: number;
   jsonMode?: boolean;
+  signal?: AbortSignal;
 }
 
 export async function generateAIResponse({
@@ -27,6 +28,7 @@ export async function generateAIResponse({
   temperature,
   timeoutMs,
   jsonMode,
+  signal,
 }: GenerateAIResponseArgs): Promise<LLMResponse> {
   const options = {
     model,
@@ -36,14 +38,12 @@ export async function generateAIResponse({
     stream,
     timeoutMs,
     jsonMode,
+    signal,
   };
 
   if (provider === "nvidia") {
     if (!apiKeys.nvidiaKey) throw new Error("Missing NVIDIA API key");
     return nvidiaWithRetry(apiKeys.nvidiaKey, options, onChunk);
-  } else if (provider === "openrouter") {
-    if (!apiKeys.openrouterKey) throw new Error("Missing OpenRouter API key");
-    return openrouterWithRetry(apiKeys.openrouterKey, options, onChunk);
   }
 
   if (!apiKeys.openrouterKey) throw new Error("Missing OpenRouter API key");
