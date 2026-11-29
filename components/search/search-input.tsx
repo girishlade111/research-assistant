@@ -136,26 +136,42 @@ export function SearchInput({
     >
       {/* Attached Files */}
       {attachedFiles.length > 0 && (
-        <div className="mb-2 flex flex-wrap gap-1.5 px-1">
-          {attachedFiles.map((file, i) => (
-            <div
-              key={`${file.fileName}-${i}`}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-[#212121] px-2.5 py-1 text-xs text-foreground"
-            >
-              {getFileIcon(file.fileType)}
-              <span className="max-w-[140px] truncate">{file.fileName}</span>
-              <button
-                type="button"
-                onClick={() =>
-                  setAttachedFiles((prev) => prev.filter((_, idx) => idx !== i))
-                }
-                className="rounded-full p-0.5 text-muted-foreground hover:bg-white/10 hover:text-foreground"
-                aria-label={`Remove ${file.fileName}`}
+        <div className="mb-2 space-y-1.5 px-1">
+          <div className="flex flex-wrap gap-1.5">
+            {attachedFiles.map((file, i) => (
+              <div
+                key={`${file.fileName}-${i}`}
+                title={file.truncationReason || file.fileName}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-[#212121] px-2.5 py-1 text-xs text-foreground"
               >
-                <X className="h-3 w-3" />
-              </button>
-            </div>
-          ))}
+                {getFileIcon(file.fileType)}
+                <span className="max-w-[140px] truncate">{file.fileName}</span>
+                {file.truncated && (
+                  <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-300">
+                    Partial{file.processedPages && file.pageCount ? ` (${file.processedPages}/${file.pageCount}p)` : ""}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setAttachedFiles((prev) => prev.filter((_, idx) => idx !== i))
+                  }
+                  className="rounded-full p-0.5 text-muted-foreground hover:bg-white/10 hover:text-foreground"
+                  aria-label={`Remove ${file.fileName}`}
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            ))}
+          </div>
+          {attachedFiles.some((f) => f.truncated && f.truncationReason) && (
+            <p className="text-[11px] text-amber-300/90">
+              {attachedFiles
+                .filter((f) => f.truncated && f.truncationReason)
+                .map((f) => `${f.fileName}: ${f.truncationReason}`)
+                .join(" ")}
+            </p>
+          )}
         </div>
       )}
 

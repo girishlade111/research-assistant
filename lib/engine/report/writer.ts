@@ -177,16 +177,22 @@ export async function generateGroundedReport(params: {
       params.budget.limits.reservedSynthesisOutputTokens
     );
 
-    const assembled = buildEvidenceSynthesisContext({
-      plan: params.plan,
-      sources: params.sources,
-      claims: params.claims,
-      evidence: params.evidence,
-      contradictions: params.contradictions,
-      limitations: params.limitations,
-      modelContextLength: contextLen,
-      reservedOutputTokens: maxOutput,
-    });
+      const assembled = buildEvidenceSynthesisContext({
+        plan: params.plan,
+        sources: params.sources,
+        claims: params.claims,
+        evidence: params.evidence,
+        contradictions: params.contradictions,
+        limitations: params.limitations,
+        modelContextLength: contextLen,
+        reservedOutputTokens: maxOutput,
+      });
+      const effectiveLimitations = [...params.limitations];
+      if (assembled.omittedClaimCount > 0) {
+        effectiveLimitations.push(
+          `Synthesis context omitted ${assembled.omittedClaimCount} lower-priority claim(s) to fit the ${contextLen.toLocaleString()}-token model window.`
+        );
+      }
 
     const userPrompt = [
       `User Question: ${params.intent.centralQuestion}`,
@@ -224,10 +230,10 @@ export async function generateGroundedReport(params: {
 
         // If report failed citation validation catastrophically and we have another attempt, append note
         let finalMd = sanitizeMarkdown(validated.normalizedMarkdown);
-        if (params.limitations.length > 0 && !/limitation/i.test(finalMd)) {
+        if (effectiveLimitations.length > 0 && !/limitation/i.test(finalMd)) {
           finalMd +=
             "\n\n## Research Limitations\n\n" +
-            params.limitations.map((l) => `- ${l}`).join("\n");
+            effectiveLimitations.map((l) => `- ${l}`).join("\n");
         }
 
         return {

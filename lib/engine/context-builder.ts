@@ -1,20 +1,33 @@
 import type {
   BuiltContext,
+  ContextBudgetAttachmentInfo,
+  ContextBudgetReport,
   ContradictionRecord,
   Evidence,
   FileContext,
+  LLMMessage,
   ResearchClaim,
   ResearchPlan,
   ResearchSource,
   SearchResult,
 } from "./types";
-import { TOKEN_LIMITS } from "./config";
+import { TOKEN_LIMITS, findModel } from "./config";
+import { ResearchError } from "./errors";
 import { wrapUntrustedSource } from "./security/prompt-defense";
 
 export function estimateTokensConservative(text: string): number {
   if (!text) return 0;
-  const wordEst = Math.ceil(text.split(/\s+/).filter(Boolean).length * TOKEN_LIMITS.wordsToTokenRatio);
-  const charEst = Math.ceil(text.length / TOKEN_LIMITS.charsPerTokenConservative);
+  let nonAsciiCount = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) > 127) nonAsciiCount += 1;
+  }
+  const asciiCount = text.length - nonAsciiCount;
+  const wordEst = Math.ceil(
+    text.split(/\s+/).filter(Boolean).length * TOKEN_LIMITS.wordsToTokenRatio
+  );
+  const charEst = Math.ceil(
+    asciiCount / TOKEN_LIMITS.charsPerTokenConservative + nonAsciiCount / 1.5
+  );
   return Math.max(wordEst, charEst);
 }
 
@@ -38,6 +51,7 @@ function rankByRelevance(results: SearchResult[]): SearchResult[] {
 }
 
 interface Chunk {
+  fileIndex: number;
   fileName: string;
   text: string;
   score: number;
@@ -71,34 +85,91 @@ function scoreChunk(chunk: string, query: string): number {
   return score;
 }
 
-/**
- * Legacy-compatible context builder for direct Chat / Corpus queries.
- */
-export function buildContext(
-  searchResults: SearchResult[],
-  files: FileContext[],
-  tokenLimit: number = TOKEN_LIMITS.contextWindow,
-  query: string
-): BuiltContext {
-  const effectiveInputLimit = Math.max(1024, tokenLimit - TOKEN_LIMITS.agentMaxTokens);
-  const allChunks: Chunk[] = [];
+export interface UnifiedContextResult extends BuiltContext {
+  selectedConversationHistory: LLMMessage[];
+  budgetReport: ContextBudgetReport;
+}
 
-  for (const file of files) {
-    const textChunks = chunkText(file.content.slice(0, 80_000));
+export function buildUnifiedChatContext(params: {
+  searchResults: SearchResult[];
+  files: FileContext[];
+  query: string;
+  systemPrompt?: string;
+  conversationHistory?: LLMMessage[];
+  modelId?: string;
+  tokenLimitOverride?: number;
+  reservedOutputTokens?: number;
+}): UnifiedContextResult {
+  const modelInfo = params.modelId && params.modelId !== "auto" ? findModel(params.modelId) : undefined;
+  const modelContextWindow =
+    params.tokenLimitOverride ?? modelInfo?.context_length ?? TOKEN_LIMITS.contextWindow;
+
+  if (!Number.isFinite(modelContextWindow) || modelContextWindow < 1024) {
+    throw new ResearchError(
+      `Invalid model context window (${modelContextWindow})`,
+      "invalid_request",
+      { retryable: false }
+    );
+  }
+
+  const maxOutCap = modelInfo?.max_output_tokens ?? TOKEN_LIMITS.agentMaxTokens;
+  const reservedOutputTokens = Math.min(
+    params.reservedOutputTokens ?? TOKEN_LIMITS.agentMaxTokens,
+    maxOutCap,
+    Math.floor(modelContextWindow * 0.45)
+  );
+  const safetyMarginTokens = Math.max(256, Math.floor(modelContextWindow * 0.08));
+  const systemTokens = estimateTokensConservative(params.systemPrompt ?? "");
+  const queryTokens = estimateTokensConservative(params.query);
+
+  const availableBudgetTokens = Math.max(
+    512,
+    modelContextWindow - reservedOutputTokens - systemTokens - queryTokens - safetyMarginTokens
+  );
+
+  // 1. Fit recent conversation history within budget (up to 35% if files/search exist, else 85%)
+  const history = params.conversationHistory ?? [];
+  const hasAttachmentsOrSearch = params.files.length > 0 || params.searchResults.length > 0;
+  const historyBudgetTokens = Math.floor(
+    availableBudgetTokens * (hasAttachmentsOrSearch ? 0.35 : 0.85)
+  );
+  const selectedHistoryReversed: LLMMessage[] = [];
+  let historyTokensUsed = 0;
+
+  for (let i = history.length - 1; i >= 0; i--) {
+    const turn = history[i];
+    const turnTokens = estimateTokensConservative(turn.content) + 8;
+    if (historyTokensUsed + turnTokens > historyBudgetTokens) break;
+    selectedHistoryReversed.push(turn);
+    historyTokensUsed += turnTokens;
+  }
+  const selectedConversationHistory = selectedHistoryReversed.reverse();
+  const conversationTurnsOmitted = history.length - selectedConversationHistory.length;
+
+  // 2. Fit attachment chunks into remaining budget
+  const remainingForContext = Math.max(256, availableBudgetTokens - historyTokensUsed);
+  const attachmentBudgetTokens =
+    params.searchResults.length > 0
+      ? Math.floor(remainingForContext * 0.75)
+      : remainingForContext;
+
+  const allChunks: Chunk[] = [];
+  params.files.forEach((file, fileIndex) => {
+    const textChunks = chunkText(file.content);
     for (const text of textChunks) {
       allChunks.push({
+        fileIndex,
         fileName: file.fileName,
         text,
-        score: scoreChunk(text, query),
+        score: scoreChunk(text, params.query),
       });
     }
-  }
+  });
   allChunks.sort((a, b) => b.score - a.score);
 
-  const results = rankByRelevance(deduplicateByUrl(searchResults));
-  const includedResults: SearchResult[] = [];
   const includedChunks: Chunk[] = [];
-  let totalTokens = 0;
+  const includedCharsByFile = new Map<number, number>();
+  let contextTokensUsed = 0;
 
   for (const chunk of allChunks) {
     const wrapped = wrapUntrustedSource({
@@ -109,17 +180,24 @@ export function buildContext(
       content: chunk.text,
     });
     const entryTokens = estimateTokensConservative(wrapped);
-    if (totalTokens + entryTokens > effectiveInputLimit * 0.7) continue;
+    if (contextTokensUsed + entryTokens > attachmentBudgetTokens) continue;
     includedChunks.push(chunk);
-    totalTokens += entryTokens;
+    contextTokensUsed += entryTokens;
+    includedCharsByFile.set(
+      chunk.fileIndex,
+      (includedCharsByFile.get(chunk.fileIndex) ?? 0) + chunk.text.length
+    );
   }
 
+  // 3. Fit web search snippets into remaining budget
+  const results = rankByRelevance(deduplicateByUrl(params.searchResults));
+  const includedResults: SearchResult[] = [];
   for (const result of results) {
     const entryText = `[Source] ${result.title}\nURL: ${result.url}\n${result.snippet}\n---\n`;
     const entryTokens = estimateTokensConservative(entryText);
-    if (totalTokens + entryTokens > effectiveInputLimit) break;
+    if (contextTokensUsed + entryTokens > remainingForContext) break;
     includedResults.push(result);
-    totalTokens += entryTokens;
+    contextTokensUsed += entryTokens;
   }
 
   const sections: string[] = [];
@@ -156,14 +234,114 @@ export function buildContext(
     domain: "Uploaded Document",
     relevanceScore: 1,
   }));
-
   const allSources = [...fileSources, ...includedResults];
+
+  // Build transparent truncation & budget accounting
+  const attachmentsInfo: ContextBudgetAttachmentInfo[] = params.files.map((file, idx) => {
+    const includedChars = Math.min(file.content.length, includedCharsByFile.get(idx) ?? 0);
+    const contextTruncated = includedChars < file.content.length;
+    const pdfTruncated = Boolean(file.truncated);
+    const truncated = contextTruncated || pdfTruncated;
+    const reason = pdfTruncated && contextTruncated
+      ? `${file.truncationReason ?? "PDF page limit"}; further trimmed to fit model context budget`
+      : pdfTruncated
+        ? file.truncationReason ?? "PDF exceeded page limit"
+        : contextTruncated
+          ? `Included ${includedChars.toLocaleString()} of ${file.content.length.toLocaleString()} extracted chars within context budget`
+          : undefined;
+    return {
+      fileName: file.fileName,
+      receivedChars: file.content.length,
+      includedChars,
+      truncated,
+      pageCount: file.pageCount,
+      processedPages: file.processedPages,
+      reason,
+    };
+  });
+
+  const historyCharsReceived = history.reduce((sum, m) => sum + m.content.length, 0);
+  const historyCharsSelected = selectedConversationHistory.reduce(
+    (sum, m) => sum + m.content.length,
+    0
+  );
+  const fileCharsReceived = params.files.reduce((sum, f) => sum + f.content.length, 0);
+  const fileCharsSelected = attachmentsInfo.reduce((sum, a) => sum + a.includedChars, 0);
+  const searchCharsReceived = results.reduce((sum, r) => sum + r.snippet.length, 0);
+  const searchCharsSelected = includedResults.reduce((sum, r) => sum + r.snippet.length, 0);
+
+  const totalContentCharsReceived =
+    historyCharsReceived + fileCharsReceived + searchCharsReceived;
+  const selectedChars =
+    historyCharsSelected + fileCharsSelected + searchCharsSelected;
+  const omittedChars = Math.max(0, totalContentCharsReceived - selectedChars);
+
+  const truncationReasons: string[] = [];
+  if (conversationTurnsOmitted > 0) {
+    truncationReasons.push(
+      `Omitted ${conversationTurnsOmitted} earlier conversation turn(s) to fit the ${modelContextWindow.toLocaleString()}-token context budget.`
+    );
+  }
+  for (const att of attachmentsInfo) {
+    if (att.truncated && att.reason) {
+      truncationReasons.push(`${att.fileName}: ${att.reason}`);
+    }
+  }
+  if (includedResults.length < results.length) {
+    truncationReasons.push(
+      `Included ${includedResults.length} of ${results.length} web search snippet(s) within context budget.`
+    );
+  }
+
+  const budgetReport: ContextBudgetReport = {
+    modelId: params.modelId || "auto",
+    modelContextWindow,
+    reservedOutputTokens,
+    safetyMarginTokens,
+    availableBudgetTokens,
+    estimatedTokensUsed: historyTokensUsed + contextTokensUsed + systemTokens + queryTokens,
+    totalContentCharsReceived,
+    selectedChars,
+    omittedChars,
+    truncated: truncationReasons.length > 0,
+    truncationReasons,
+    attachments: attachmentsInfo,
+    conversationTurnsReceived: history.length,
+    conversationTurnsSelected: selectedConversationHistory.length,
+    conversationTurnsOmitted,
+  };
 
   return {
     text: sections.join("\n\n").trim(),
     sourceCount: allSources.length,
-    estimatedTokens: totalTokens,
+    estimatedTokens: contextTokensUsed,
     sources: allSources,
+    selectedConversationHistory,
+    budgetReport,
+  };
+}
+
+/**
+ * Legacy-compatible context builder for direct Chat / Corpus queries.
+ */
+export function buildContext(
+  searchResults: SearchResult[],
+  files: FileContext[],
+  tokenLimit: number = TOKEN_LIMITS.contextWindow,
+  query: string = ""
+): BuiltContext {
+  const unified = buildUnifiedChatContext({
+    searchResults,
+    files,
+    query,
+    tokenLimitOverride: tokenLimit,
+  });
+  return {
+    text: unified.text,
+    sourceCount: unified.sourceCount,
+    estimatedTokens: unified.estimatedTokens,
+    sources: unified.sources,
+    budgetReport: unified.budgetReport,
   };
 }
 
@@ -185,6 +363,7 @@ export function buildEvidenceSynthesisContext(params: {
   promptText: string;
   estimatedTokens: number;
   includedClaimCount: number;
+  omittedClaimCount: number;
 } {
   const inputBudgetTokens = Math.max(
     2048,
@@ -217,7 +396,7 @@ export function buildEvidenceSynthesisContext(params: {
       "",
       "DETECTED CONTRADICTIONS (must disclose transparently):",
       ...params.contradictions.map(
-        (c) => `- (${c.kind}, resolved=${c.resolved}): ${c.subject} — ${c.reason}`
+        (c) => `- (${c.kind}, resolved=${c.resolved}): ${c.subject} - ${c.reason}`
       )
     );
   }
@@ -242,6 +421,7 @@ export function buildEvidenceSynthesisContext(params: {
   });
 
   const seenQuotes = new Set<string>();
+  let eligibleClaimCount = 0;
 
   for (const claim of rankedClaims) {
     const citationKeys = claim.sourceIds
@@ -250,6 +430,7 @@ export function buildEvidenceSynthesisContext(params: {
       .map((n) => `[S${n}]`);
 
     if (citationKeys.length === 0) continue;
+    eligibleClaimCount += 1;
 
     const quoteSnippets = claim.supportingEvidenceIds
       .map((eid) => evById.get(eid))
@@ -289,5 +470,6 @@ export function buildEvidenceSynthesisContext(params: {
     promptText: runningText.trim(),
     estimatedTokens: runningTokens,
     includedClaimCount,
+    omittedClaimCount: Math.max(0, eligibleClaimCount - includedClaimCount),
   };
 }

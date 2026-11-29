@@ -199,6 +199,14 @@ export async function runDeepResearchOrchestrator(
   const searchFn = input.searchOverride ?? executeDeepSearch;
   const crawlFn = input.crawlOverride ?? crawlSourcesBatch;
 
+  // Record any attachment-level truncation disclosures upfront
+  for (const f of files) {
+    if (f.truncated && f.truncationReason) {
+      const msg = `${f.fileName}: ${f.truncationReason}`;
+      if (!stateData.limitations.includes(msg)) stateData.limitations.push(msg);
+    }
+  }
+
   let partialReason: string | undefined;
 
   try {

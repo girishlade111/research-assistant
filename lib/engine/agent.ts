@@ -8,7 +8,7 @@ import type {
   WorkflowMode,
 } from "./types";
 import { TOKEN_LIMITS, getEngineEnvConfig, resolveModelChain } from "./config";
-import { buildContext } from "./context-builder";
+import { buildUnifiedChatContext } from "./context-builder";
 import { generateAIResponse } from "./providers";
 import { buildResultFromMarkdown } from "./response-normalizer";
 import { detectPlanningTransition, runPlanningChat } from "./planning-workflow";
@@ -184,16 +184,27 @@ export async function runSingleAgent(input: SingleAgentInput): Promise<ResearchR
       onStep?.(skipSearchStep);
     }
 
-    const builtContext = buildContext(searchResults, files, TOKEN_LIMITS.contextWindow, query);
     const { primary, fallbacks } = resolveModelChain(selectedModel, intent, apiKeys);
     const candidates = [primary, ...fallbacks];
     const systemPrompt = buildChatSystemPrompt(files.length > 0, searchResults.length > 0);
+    const builtContext = buildUnifiedChatContext({
+      searchResults,
+      files,
+      query,
+      systemPrompt,
+      conversationHistory,
+      modelId: primary.id,
+      reservedOutputTokens: TOKEN_LIMITS.agentMaxTokens,
+    });
+    if (builtContext.budgetReport.truncated) {
+      chatLimitations.push(...builtContext.budgetReport.truncationReasons);
+    }
     const userMessageContent = builtContext.text
       ? `Context:\n${builtContext.text}\n\nUser Question:\n${query}`
       : query;
     const messages: LLMMessage[] = [
       { role: "system", content: systemPrompt },
-      ...conversationHistory.slice(-10),
+      ...builtContext.selectedConversationHistory,
       { role: "user", content: userMessageContent },
     ];
 
@@ -296,6 +307,7 @@ export async function runSingleAgent(input: SingleAgentInput): Promise<ResearchR
     if (chatLimitations.length > 0) {
       result.metadata.limitations = chatLimitations;
     }
+    result.metadata.contextBudget = builtContext.budgetReport;
     return result;
   }
 

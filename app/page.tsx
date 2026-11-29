@@ -20,8 +20,8 @@ import {
 import { useMobile } from "@/hooks/use-mobile";
 import { useResearchCache, type HistoryEntry } from "@/hooks/use-cache";
 import { toResponseSections, toExportMarkdown } from "@/lib/engine/response-normalizer";
+import { readSSEStream } from "@/lib/engine/sse-client";
 import type {
-  AgentStepEvent,
   ChatMessage,
   LLMMessage,
   ResearchApiResponse,
@@ -30,123 +30,6 @@ import type {
   WorkflowMode,
 } from "@/lib/engine/types";
 import type { ParsedFile } from "@/lib/engine/file-parser";
-
-// ── SSE Stream Reader ──────────────────────────────────────────
-
-async function readStream(
-  response: Response,
-  callbacks: {
-    onResearchCreated?: (payload: { researchId: string }) => void;
-    onStatus: (message: string) => void;
-    onStep: (step: AgentStepEvent) => void;
-    onToken: (text: string) => void;
-    onResult: (result: ResearchResult) => void;
-    onError: (message: string) => void;
-    onDone: () => void;
-    onWorkflowMode: (event: { mode: WorkflowMode; autoSwitched?: boolean; reason?: string }) => void;
-    onSeq?: (seq: number) => void;
-  }
-) {
-  const reader = response.body?.getReader();
-  if (!reader) throw new Error("No response stream");
-
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let currentEvent = "";
-  let currentId = 0;
-
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n");
-      buffer = lines.pop() ?? "";
-
-      for (const rawLine of lines) {
-        const line = rawLine.trimEnd();
-        if (!line) {
-          currentEvent = "";
-          currentId = 0;
-          continue;
-        }
-        if (line.startsWith(":")) {
-          // Heartbeat comment
-          continue;
-        }
-        if (line.startsWith("id:")) {
-          const seq = Number.parseInt(line.slice(3).trim(), 10);
-          if (Number.isFinite(seq) && seq > 0) {
-            currentId = seq;
-            callbacks.onSeq?.(seq);
-          }
-        } else if (line.startsWith("event:")) {
-          currentEvent = line.slice(6).trim();
-        } else if (line.startsWith("data:")) {
-          const data = line.slice(5).trim();
-          if (!data) continue;
-          try {
-            const parsed = JSON.parse(data);
-            switch (currentEvent) {
-              case "research_created":
-                if (parsed?.researchId) callbacks.onResearchCreated?.(parsed);
-                break;
-              case "status":
-                callbacks.onStatus(parsed.message ?? "");
-                break;
-              case "step":
-                callbacks.onStep(parsed as AgentStepEvent);
-                break;
-              case "query_started":
-                callbacks.onStatus(`Searching: "${parsed.query ?? ""}"`);
-                break;
-              case "source_crawling":
-                callbacks.onStatus(`Reading source: ${parsed.domain ?? ""}`);
-                break;
-              case "evidence_extracted":
-                callbacks.onStatus(`Extracted ${parsed.totalEvidence ?? 0} verified quote(s)...`);
-                break;
-              case "verification_completed":
-                callbacks.onStatus(
-                  `Verified ${parsed.claimsSupported ?? 0}/${parsed.claimsTotal ?? 0} claim(s)...`
-                );
-                break;
-              case "research_partial":
-                if (parsed?.result) {
-                  callbacks.onResult(parsed.result as ResearchResult);
-                }
-                break;
-              case "research_cancelled":
-                callbacks.onStatus("Research cancelled.");
-                break;
-              case "token":
-                callbacks.onToken(parsed.text ?? "");
-                break;
-              case "result":
-                callbacks.onResult(parsed as ResearchResult);
-                break;
-              case "error":
-                callbacks.onError(parsed.message ?? "Unknown error");
-                break;
-              case "workflow_mode":
-                callbacks.onWorkflowMode(parsed);
-                break;
-              case "done":
-                callbacks.onDone();
-                break;
-            }
-          } catch {
-            // skip malformed JSON
-          }
-          void currentId;
-        }
-      }
-    }
-  } finally {
-    reader.releaseLock();
-  }
-}
 
 // ── Helpers ───────────────────────────────────────────────────
 
@@ -290,6 +173,18 @@ const ChatMessageBubble = memo(
           {message.error && (
             <div className="mt-2 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
               {message.error}
+            </div>
+          )}
+
+          {/* Context/Attachment Truncation Disclosure */}
+          {message.fullResult?.metadata.contextBudget?.truncated && (
+            <div className="mb-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">
+              <p className="font-medium">Context budget notice: some input was omitted or truncated.</p>
+              <ul className="mt-1 list-disc pl-4 space-y-0.5 text-amber-200/90">
+                {message.fullResult.metadata.contextBudget.truncationReasons.map((reason, idx) => (
+                  <li key={idx}>{reason}</li>
+                ))}
+              </ul>
             </div>
           )}
 
@@ -697,7 +592,7 @@ export default function HomePage() {
           clearActiveRun();
           return;
         }
-        await readStream(res, {
+        await readSSEStream(res, {
           onStatus: (message) => {
             if (message) updateLastAssistant(() => ({ statusMessage: message }));
           },
@@ -889,7 +784,7 @@ export default function HomePage() {
           isStreaming: true,
         }));
 
-        await readStream(res, {
+        await readSSEStream(res, {
           onResearchCreated: ({ researchId }) => {
             activeResearchIdRef.current = researchId;
             saveActiveRun({

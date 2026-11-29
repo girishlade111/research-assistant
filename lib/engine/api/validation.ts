@@ -27,6 +27,9 @@ export const FileAttachmentSchema = z.object({
   fileType: z.string().min(1).max(120),
   content: z.string().max(MAX_SINGLE_FILE_CHARS),
   pageCount: z.number().int().min(1).max(2000).optional(),
+  processedPages: z.number().int().min(0).max(2000).optional(),
+  truncated: z.boolean().optional(),
+  truncationReason: z.string().max(300).optional(),
 });
 
 export const ResearchPostRequestSchema = z.object({
@@ -51,7 +54,15 @@ export const ResearchPostRequestSchema = z.object({
 
 export function validateAttachments(
   files: z.infer<typeof FileAttachmentSchema>[]
-): Array<{ fileName: string; fileType: string; content: string; pageCount?: number }> {
+): Array<{
+  fileName: string;
+  fileType: string;
+  content: string;
+  pageCount?: number;
+  processedPages?: number;
+  truncated?: boolean;
+  truncationReason?: string;
+}> {
   let totalChars = 0;
   return files.map((file) => {
     const safeName = file.fileName.replace(/[/\\<>:"|?*\u0000-\u001F]/g, "_").slice(0, 160);
@@ -74,6 +85,9 @@ export function validateAttachments(
       fileType: file.fileType,
       content: file.content,
       pageCount: file.pageCount,
+      processedPages: file.processedPages,
+      truncated: file.truncated,
+      truncationReason: file.truncationReason,
     };
   });
 }

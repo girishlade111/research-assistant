@@ -12,6 +12,8 @@ export interface PdfExtractionResult {
   pageTexts: Array<{ page: number; text: string }>;
   totalPages: number;
   extractedPages: number;
+  truncated: boolean;
+  omittedPages: number;
 }
 
 function isPdfSignature(buf: Uint8Array): boolean {
@@ -53,6 +55,8 @@ function failedPdfDoc(params: {
     pageTexts: [],
     totalPages: 0,
     extractedPages: 0,
+    truncated: false,
+    omittedPages: 0,
   };
 }
 
@@ -103,7 +107,9 @@ export async function parsePdfBufferSafely(params: {
       const warnings: string[] = [];
 
       if (totalPages > MAX_PDF_PAGES) {
-        warnings.push(`Truncated PDF extraction at ${MAX_PDF_PAGES} of ${totalPages} pages.`);
+        warnings.push(
+          `PDF truncated: processed pages 1-${MAX_PDF_PAGES} of ${totalPages}; pages ${MAX_PDF_PAGES + 1}-${totalPages} were not extracted.`
+        );
       }
 
       let metaTitle = params.title;
@@ -184,6 +190,8 @@ export async function parsePdfBufferSafely(params: {
         pageTexts,
         totalPages,
         extractedPages: pageTexts.length,
+        truncated: totalPages > MAX_PDF_PAGES,
+        omittedPages: Math.max(0, totalPages - MAX_PDF_PAGES),
       };
     } finally {
       await pdf.destroy().catch(() => {});
