@@ -1,0 +1,30 @@
+{
+  "openBugs": [
+    { "id": "BUG-002", "severity": "HIGH", "status": "partially_resolved", "remainingScope": "Replace script-src 'unsafe-inline' with per-request nonce CSP headers via Next.js proxy." },
+    { "id": "BUG-004", "severity": "MEDIUM", "status": "open", "remainingScope": "Cross-worker cancellation pub/sub when migrating beyond single-node worker." },
+    { "id": "BUG-008", "severity": "MEDIUM", "status": "partially_resolved", "remainingScope": "Add headless Playwright npm run test:e2e job to .github/workflows/ci.yml." },
+    { "id": "BUG-010", "severity": "MEDIUM", "status": "partially_resolved", "remainingScope": "Decompose remaining ~950-line app/page.tsx into domain components/hooks and server-load initial history." },
+    { "id": "BUG-011", "severity": "MEDIUM", "status": "open", "remainingScope": "Replace experimental node:sqlite typings or align Dockerfile Node runtime with package @types/node." },
+    { "id": "BUG-012", "severity": "LOW", "status": "open", "remainingScope": "Upgrade @types/node to match Node 24/26 runtime." },
+    { "id": "BUG-013", "severity": "LOW", "status": "open", "remainingScope": "Move shadcn CLI out of production dependencies into devDependencies or remove." },
+    { "id": "BUG-016", "severity": "LOW", "status": "open", "remainingScope": "Shared/SQLite-backed search cache if moving to multi-worker architecture." },
+    { "id": "BUG-017", "severity": "MEDIUM", "status": "partially_resolved", "remainingScope": "Add OpenTelemetry metrics/tracing export and latency/failure counters." },
+    { "id": "BUG-019", "severity": "MEDIUM", "status": "open", "remainingScope": "Extract worker execution loop from Next.js HTTP process into standalone worker container/process." },
+    { "id": "BUG-021", "severity": "MEDIUM", "status": "open", "remainingScope": "Wire SIGTERM/SIGINT graceful shutdown hook checkpointing active research jobs." },
+    { "id": "BUG-026", "severity": "MEDIUM", "status": "partially_resolved", "remainingScope": "Execute PDF/DOCX/OCR parsing inside isolated Worker Threads or separate sandboxed service." },
+    { "id": "BUG-030", "severity": "MEDIUM", "status": "open", "remainingScope": "Audit and add aria-live announcements, prefers-reduced-motion rules, and image alt attributes." },
+    { "id": "BUG-033", "severity": "LOW", "status": "open", "remainingScope": "Configure Vitest v8 coverage provider and minimum threshold gates in CI." },
+    { "id": "BUG-034", "severity": "LOW", "status": "open", "remainingScope": "Publish OpenAPI 3.1 schema and contract tests for /api/* routes." },
+    { "id": "BUG-035", "severity": "LOW", "status": "open", "remainingScope": "Add cursor/limit pagination to GET /api/research/history." },
+    { "id": "BUG-037", "severity": "MEDIUM", "status": "open", "remainingScope": "Add UI action buttons to resume interrupted/paused runs from sidebar history." },
+    { "id": "BUG-038", "severity": "MEDIUM", "status": "open", "remainingScope": "Display clear user-facing notice before sending prompts/attachments to external LLM providers." },
+    { "id": "BUG-040", "severity": "LOW", "status": "open", "remainingScope": "Digest-pin Dockerfile base image and generate SBOM/Trivy scan in CI." },
+    { "id": "BUG-044", "severity": "LOW", "status": "open", "remainingScope": "Wire benchmark/harness.ts into CI evaluation workflow." },
+    { "id": "BUG-045", "severity": "LOW", "status": "open", "remainingScope": "Detect and warn users on potential PII patterns in uploaded attachments." }
+  ],
+  "environmentBlockers": [
+    "Docker Engine / Docker Compose not installed on Windows host; blocks live container execution for SearXNG, Crawl4AI, and Squid.",
+    "NVIDIA_API_KEY not configured locally; live NVIDIA NIM integration unverified.",
+    "Live OpenRouter API requests not executed to avoid unauthorized paid/external usage."
+  ]
+}

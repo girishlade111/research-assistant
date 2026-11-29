@@ -1,0 +1,63 @@
+{
+  "product": "ResAgent",
+  "package": "research-agent",
+  "phase": "Phase 0: Core Application Stabilization",
+  "branch": "master",
+  "auditedCommit": "10e9295530ea9d2dfd673e6b25026562d373e446",
+  "phase0StartCommit": "e8fb863ad88e98879555da9f20d373fb648caf03",
+  "currentHeadCommit": "384f3a040c51a2f96f06d2b4691b77b59b1e5e31",
+  "uncommittedFiles": [
+    "scripts/browser-e2e.mjs"
+  ],
+  "environment": {
+    "os": "win32",
+    "node": "v26.4.0",
+    "npm": "11.17.0",
+    "python": "3.14.6",
+    "dockerInstalled": false,
+    "browserFound": "chrome.exe"
+  },
+  "gates": {
+    "typecheck": { "command": "npm run typecheck", "exitCode": 0, "status": "PASS_STATIC" },
+    "lint": { "command": "npm run lint", "exitCode": 0, "status": "PASS_STATIC" },
+    "unitIntegrationTests": {
+      "command": "npm test",
+      "exitCode": 0,
+      "filesPassed": 19,
+      "filesTotal": 19,
+      "testsPassed": 111,
+      "testsTotal": 111,
+      "durationSeconds": 6.76,
+      "status": "PASS_MOCKED"
+    },
+    "build": { "command": "npm run build", "exitCode": 0, "routes": 16, "proxyEnabled": true, "status": "PASS_STATIC" },
+    "diagnose": { "command": "npm run diagnose", "exitCode": 0, "status": "PASS_LIVE" },
+    "browserE2e": {
+      "command": "npm run test:e2e",
+      "exitCode": 0,
+      "consoleErrorsCount": 1,
+      "pageErrorsCount": 0,
+      "cspViolationsCount": 0,
+      "mobileHorizontalOverflow": false,
+      "status": "PASS_MOCKED"
+    }
+  },
+  "bugSummary": {
+    "totalAudited": 45,
+    "activeAtBaseline": 44,
+    "withdrawnAtBaseline": 1,
+    "resolved": 22,
+    "partiallyResolved": 5,
+    "openDeferred": 17,
+    "withdrawn": 1
+  },
+  "productionDatabasePreserved": {
+    "path": "data/resagent.db",
+    "userVersion": 2,
+    "schemaMigrationsApplied": 2,
+    "tables": 19,
+    "existingResearchRunsPreserved": 1,
+    "existingEventsPreserved": 60,
+    "existingReportsPreserved": 1
+  }
+}

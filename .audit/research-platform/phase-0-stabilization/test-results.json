@@ -1,0 +1,61 @@
+{
+  "runTimestamp": "2026-11-29T12:25:03Z",
+  "vitest": {
+    "command": "npm test",
+    "exitCode": 0,
+    "testFilesPassed": 19,
+    "testFilesTotal": 19,
+    "testsPassed": 111,
+    "testsTotal": 111,
+    "durationSeconds": 6.76,
+    "files": [
+      { "file": "tests/db-migrations-and-budgets.test.ts", "tests": 6, "passed": 6, "durationMs": 407, "category": "phase-0-added" },
+      { "file": "tests/crawler.test.ts", "tests": 4, "passed": 4, "durationMs": 536, "category": "baseline" },
+      { "file": "tests/verification-and-worker.test.ts", "tests": 7, "passed": 7, "durationMs": 455, "category": "baseline" },
+      { "file": "tests/security.test.ts", "tests": 6, "passed": 6, "durationMs": 91, "category": "baseline" },
+      { "file": "tests/startup-recovery.test.ts", "tests": 5, "passed": 5, "durationMs": 175, "category": "phase-0-added" },
+      { "file": "tests/context-and-streaming.test.ts", "tests": 7, "passed": 7, "durationMs": 1196, "category": "phase-0-added" },
+      { "file": "tests/health-and-providers.test.ts", "tests": 5, "passed": 5, "durationMs": 149, "category": "phase-0-added" },
+      { "file": "tests/pdf-and-academic.test.ts", "tests": 3, "passed": 3, "durationMs": 1588, "category": "baseline" },
+      { "file": "tests/chat-and-retrieval.test.ts", "tests": 3, "passed": 3, "durationMs": 1635, "category": "phase-0-added" },
+      { "file": "tests/worker-and-sse.test.ts", "tests": 4, "passed": 4, "durationMs": 140, "category": "baseline" },
+      { "file": "tests/file-safety.test.ts", "tests": 4, "passed": 4, "durationMs": 44, "category": "phase-0-added" },
+      { "file": "tests/security-routes.test.ts", "tests": 4, "passed": 4, "durationMs": 120, "category": "phase-0-added" },
+      { "file": "tests/verification-adversarial.test.ts", "tests": 30, "passed": 30, "durationMs": 50, "category": "phase-0-added" },
+      { "file": "tests/engine.test.ts", "tests": 6, "passed": 6, "durationMs": 28, "category": "baseline" },
+      { "file": "tests/security-hardening.test.ts", "tests": 4, "passed": 4, "durationMs": 124, "category": "baseline" },
+      { "file": "tests/budget.test.ts", "tests": 2, "passed": 2, "durationMs": 11, "category": "baseline" },
+      { "file": "tests/citations.test.ts", "tests": 2, "passed": 2, "durationMs": 11, "category": "baseline" },
+      { "file": "tests/frontend-regression.test.ts", "tests": 2, "passed": 2, "durationMs": 7, "category": "baseline" },
+      { "file": "tests/search.test.ts", "tests": 7, "passed": 7, "durationMs": 5088, "category": "baseline" }
+    ]
+  },
+  "staticAndBuild": {
+    "typecheck": { "command": "npm run typecheck", "exitCode": 0 },
+    "lint": { "command": "npm run lint", "exitCode": 0 },
+    "build": { "command": "npm run build", "exitCode": 0, "compileSeconds": 13.2, "typecheckSeconds": 10.8, "routes": 16, "proxy": true }
+  },
+  "browserE2e": {
+    "command": "npm run test:e2e",
+    "exitCode": 0,
+    "status": "PASS_MOCKED",
+    "infrastructureMode": "local HTTP mock for SearXNG & Crawl4AI + temp SQLite DB + Chrome headless",
+    "e2ePassed": true,
+    "consoleErrorsCount": 1,
+    "consoleErrorsNote": "Unauthenticated initial load triggers expected 401 before operator session unlock modal",
+    "pageErrorsCount": 0,
+    "cspViolationsCount": 0,
+    "mobileHorizontalOverflow": false
+  },
+  "cliScripts": {
+    "diagnose": { "command": "npm run diagnose", "exitCode": 0, "status": "PASS_LIVE" },
+    "backupAndRestoreSyntheticDb": {
+      "commands": ["node scripts/backup.mjs <src> <bkp>", "node scripts/restore.mjs <bkp> <rst>"],
+      "exitCode": 0,
+      "backupBytes": 8192,
+      "integrityCheck": "ok",
+      "restoredRow": { "val": "ok" },
+      "status": "PASS_LIVE"
+    }
+  }
+}

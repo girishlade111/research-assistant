@@ -1,0 +1,50 @@
+{
+  "timestamp": "2026-11-29T12:23:12Z",
+  "checks": [
+    {
+      "component": "Node.js & Build Toolchain",
+      "status": "PASS_LIVE",
+      "details": "Node v26.4.0, npm 11.17.0, Python 3.14.6 verified locally."
+    },
+    {
+      "component": "SQLite Database (data/resagent.db)",
+      "status": "PASS_LIVE",
+      "details": "SQLite operational, 19 tables, schema user_version=2, schema_migrations=2, 1 existing research run preserved (60 events, 1 report, nonTerminalRuns=0)."
+    },
+    {
+      "component": "Next.js Production Server & Browser E2E",
+      "status": "PASS_MOCKED",
+      "details": "Built cleanly and launched on dynamic localhost port during npm run test:e2e with local mock SearXNG/Crawl4AI HTTP fixture and temp DB."
+    },
+    {
+      "component": "Docker Compose Stack",
+      "status": "BLOCKED",
+      "details": "Docker CLI/daemon is not installed on host Windows machine; live compose up could not run."
+    },
+    {
+      "component": "Live SearXNG (127.0.0.1:8080)",
+      "status": "BLOCKED",
+      "details": "ECONNREFUSED on port 8080 because Docker Compose stack is not running; verified via mocks."
+    },
+    {
+      "component": "Live Crawl4AI (127.0.0.1:11235)",
+      "status": "BLOCKED",
+      "details": "ECONNREFUSED on port 11235 because Docker Compose stack is not running; verified via mocks."
+    },
+    {
+      "component": "Live Squid Egress Proxy (127.0.0.1:3128)",
+      "status": "BLOCKED",
+      "details": "ECONNREFUSED on port 3128 because Docker Compose stack is not running; proxy tunneling verified via Vitest mock."
+    },
+    {
+      "component": "Live NVIDIA NIM API",
+      "status": "NOT_TESTED",
+      "details": "NVIDIA_API_KEY is empty in local env; provider transport/SSE error classification verified with mocked HTTP responses."
+    },
+    {
+      "component": "Live OpenRouter API",
+      "status": "NOT_TESTED",
+      "details": "OPENROUTER_API_KEY is configured in .env.local (redacted), but live billable/external calls skipped without explicit authorization; verified with mocked HTTP responses."
+    }
+  ]
+}
