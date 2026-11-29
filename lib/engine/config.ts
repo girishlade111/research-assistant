@@ -45,6 +45,7 @@ export interface EngineEnvConfig {
   retentionDays: number;
   accessSecret?: string;
   devAllowUnauthenticated: boolean;
+  trustProxyHeaders: boolean;
   maxConcurrentRuns: number;
   maxSearchConcurrency: number;
   maxCrawlConcurrency: number;
@@ -108,6 +109,7 @@ export function getEngineEnvConfig(): EngineEnvConfig {
       "RESEARCH_DEV_ALLOW_UNAUTHENTICATED",
       process.env.NODE_ENV !== "production"
     ),
+    trustProxyHeaders: parseBoolEnv("RESEARCH_TRUST_PROXY_HEADERS", false),
     maxConcurrentRuns: parseIntEnv("RESEARCH_MAX_CONCURRENT_RUNS", 1, 1, 16),
     maxSearchConcurrency: parseIntEnv("RESEARCH_MAX_SEARCH_CONCURRENCY", 2, 1, 10),
     maxCrawlConcurrency: parseIntEnv("RESEARCH_MAX_CRAWL_CONCURRENCY", 1, 1, 12),

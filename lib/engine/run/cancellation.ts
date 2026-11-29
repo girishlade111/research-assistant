@@ -33,11 +33,22 @@ export function triggerCooperativeCancellation(
   return updated;
 }
 
+export const SHUTDOWN_ABORT_REASON = "RESAGENT_SERVER_SHUTDOWN";
+
+export function isShutdownAbortSignal(signal?: AbortSignal): boolean {
+  return Boolean(signal?.aborted && signal.reason === SHUTDOWN_ABORT_REASON);
+}
+
 export function isRunCancelled(
   repo: ResearchRepository,
   researchId: string,
   signal?: AbortSignal
 ): boolean {
-  if (signal?.aborted) return true;
+  if (signal?.aborted) {
+    if (signal.reason === SHUTDOWN_ABORT_REASON) {
+      return repo.isCancelRequested(researchId);
+    }
+    return true;
+  }
   return repo.isCancelRequested(researchId);
 }

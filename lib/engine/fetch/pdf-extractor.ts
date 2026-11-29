@@ -1,4 +1,6 @@
 import crypto from "node:crypto";
+import path from "node:path";
+import { Worker } from "node:worker_threads";
 import type { CrawledDocument } from "../types";
 import { cleanExtractedMarkdown, computeContentHash } from "./document-normalizer";
 import { extractDomain, normalizeUrl } from "../search/normalization";
@@ -6,6 +8,28 @@ import { extractDomain, normalizeUrl } from "../search/normalization";
 const MAX_PDF_BYTES = 10 * 1024 * 1024; // 10 MB
 const MAX_PDF_PAGES = 40;
 const PARSE_TIMEOUT_MS = 15_000;
+const MAX_CONCURRENT_PDF_WORKERS = 2;
+
+let activeWorkers = 0;
+const workerWaitQueue: Array<() => void> = [];
+
+async function withWorkerSlot<T>(fn: () => Promise<T>): Promise<T> {
+  if (activeWorkers >= MAX_CONCURRENT_PDF_WORKERS) {
+    await new Promise<void>((resolve) => workerWaitQueue.push(resolve));
+  }
+  activeWorkers += 1;
+  try {
+    return await fn();
+  } finally {
+    activeWorkers -= 1;
+    const next = workerWaitQueue.shift();
+    if (next) next();
+  }
+}
+
+export function getPdfWorkerQueueStats(): { activeWorkers: number; queued: number } {
+  return { activeWorkers, queued: workerWaitQueue.length };
+}
 
 export interface PdfExtractionResult {
   document: CrawledDocument;
@@ -14,6 +38,17 @@ export interface PdfExtractionResult {
   extractedPages: number;
   truncated: boolean;
   omittedPages: number;
+  isolatedWorker?: boolean;
+}
+
+interface WorkerPdfOutput {
+  ok: boolean;
+  totalPages?: number;
+  pageTexts?: Array<{ page: number; text: string }>;
+  metaTitle?: string;
+  metaAuthor?: string;
+  metaDate?: string;
+  error?: string;
 }
 
 function isPdfSignature(buf: Uint8Array): boolean {
@@ -30,6 +65,7 @@ function failedPdfDoc(params: {
   status: CrawledDocument["status"];
   warning: string;
   httpStatus?: number;
+  isolatedWorker?: boolean;
 }): PdfExtractionResult {
   const canonicalUrl = normalizeUrl(params.finalUrl) || params.finalUrl;
   return {
@@ -57,12 +93,64 @@ function failedPdfDoc(params: {
     extractedPages: 0,
     truncated: false,
     omittedPages: 0,
+    isolatedWorker: params.isolatedWorker,
   };
 }
 
+function runWorkerPdfParse(
+  buffer: Uint8Array,
+  maxPages: number,
+  timeoutMs: number,
+  workerScriptPath?: string
+): Promise<WorkerPdfOutput> {
+  const resolvedScript =
+    workerScriptPath ??
+    path.resolve(/*turbopackIgnore: true*/ process.cwd(), "lib", "engine", "fetch", "pdf-worker-script.mjs");
+
+  return new Promise<WorkerPdfOutput>((resolve, reject) => {
+    const copied = Uint8Array.from(buffer);
+    const worker = new Worker(resolvedScript, {
+      workerData: { buffer: copied, maxPages },
+      resourceLimits: {
+        maxOldGenerationSizeMb: 256,
+        maxYoungGenerationSizeMb: 64,
+      },
+    });
+
+    let settled = false;
+    const finish = (cb: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      cb();
+    };
+
+    const timer = setTimeout(() => {
+      void worker.terminate().catch(() => {});
+      finish(() => reject(new Error("PDF parsing timed out")));
+    }, timeoutMs);
+
+    worker.once("message", (msg: WorkerPdfOutput) => {
+      void worker.terminate().catch(() => {});
+      finish(() => resolve(msg));
+    });
+
+    worker.once("error", (err) => {
+      void worker.terminate().catch(() => {});
+      finish(() => reject(err));
+    });
+
+    worker.once("exit", (code) => {
+      if (code !== 0) {
+        finish(() => reject(new Error(`PDF worker exited with code ${code}`)));
+      }
+    });
+  });
+}
+
 /**
- * Safely parses an untrusted remote PDF buffer using pdfjs-dist legacy build
- * with scripting/eval disabled, strict page caps, and parse timeouts.
+ * Safely parses an untrusted remote PDF buffer inside a bounded Node worker_thread
+ * with V8 memory limits, concurrency cap, script/eval disabled, and hard termination on timeout.
  */
 export async function parsePdfBufferSafely(params: {
   buffer: Uint8Array;
@@ -71,6 +159,8 @@ export async function parsePdfBufferSafely(params: {
   finalUrl: string;
   title: string;
   httpStatus?: number;
+  timeoutMs?: number;
+  workerScriptPath?: string;
 }): Promise<PdfExtractionResult> {
   if (params.buffer.byteLength > MAX_PDF_BYTES) {
     return failedPdfDoc({
@@ -88,126 +178,78 @@ export async function parsePdfBufferSafely(params: {
     });
   }
 
-  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  const loadingTask = pdfjs.getDocument({
-    data: new Uint8Array(params.buffer),
-    isEvalSupported: false,
-    useSystemFonts: false,
-    disableFontFace: true,
-    verbosity: 0,
-  });
-
-  const parsePromise = (async (): Promise<PdfExtractionResult> => {
-    const pdf = await loadingTask.promise;
-    try {
-      const totalPages = pdf.numPages;
-      const pagesToRead = Math.min(totalPages, MAX_PDF_PAGES);
-      const pageTexts: Array<{ page: number; text: string }> = [];
-      const markdownParts: string[] = [];
-      const warnings: string[] = [];
-
-      if (totalPages > MAX_PDF_PAGES) {
-        warnings.push(
-          `PDF truncated: processed pages 1-${MAX_PDF_PAGES} of ${totalPages}; pages ${MAX_PDF_PAGES + 1}-${totalPages} were not extracted.`
-        );
-      }
-
-      let metaTitle = params.title;
-      let metaAuthor: string | undefined;
-      let metaDate: string | undefined;
-
-      try {
-        const meta = await pdf.getMetadata();
-        const info = (meta?.info ?? {}) as Record<string, unknown>;
-        if (typeof info.Title === "string" && info.Title.trim().length > 2) {
-          metaTitle = info.Title.trim();
-        }
-        if (typeof info.Author === "string" && info.Author.trim().length > 1) {
-          metaAuthor = info.Author.trim();
-        }
-        if (typeof info.CreationDate === "string" && info.CreationDate.length >= 6) {
-          const m = info.CreationDate.match(/D:(\d{4})(\d{2})?(\d{2})?/);
-          if (m) {
-            metaDate = [m[1], m[2], m[3]].filter(Boolean).join("-");
-          }
-        }
-      } catch {
-        // metadata optional
-      }
-
-      for (let pageNum = 1; pageNum <= pagesToRead; pageNum++) {
-        const page = await pdf.getPage(pageNum);
-        const textContent = await page.getTextContent();
-        const rawPageText = textContent.items
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          .map((item: any) => (typeof item?.str === "string" ? item.str : ""))
-          .join(" ")
-          .replace(/\s+/g, " ")
-          .trim();
-        if (rawPageText.length > 0) {
-          pageTexts.push({ page: pageNum, text: rawPageText });
-          markdownParts.push(`### Page ${pageNum}\n\n${rawPageText}`);
-        }
-      }
-
-      const combinedRaw = markdownParts.join("\n\n");
-      const cleanedMarkdown = cleanExtractedMarkdown(combinedRaw);
-      const plainText = pageTexts.map((p) => `[Page ${p.page}] ${p.text}`).join("\n");
-
-      if (plainText.trim().length < 120) {
-        return failedPdfDoc({
-          ...params,
-          title: metaTitle,
-          status: "unsupported",
-          warning: "PDF appears scanned, image-only, or contains insufficient extractable text.",
-        });
-      }
-
-      const canonicalUrl = normalizeUrl(params.finalUrl) || params.finalUrl;
-      return {
-        document: {
-          id: crypto.randomUUID(),
-          sourceId: params.sourceId,
-          requestedUrl: params.requestedUrl,
-          finalUrl: params.finalUrl,
-          canonicalUrl,
-          title: metaTitle || extractDomain(params.finalUrl),
-          domain: extractDomain(canonicalUrl),
-          author: metaAuthor,
-          publishedAt: metaDate,
-          fetchedAt: new Date().toISOString(),
-          markdown: cleanedMarkdown,
-          text: plainText,
-          headings: pageTexts.map((p) => `Page ${p.page}`),
-          discoveredLinks: [],
-          contentHash: computeContentHash(plainText),
-          status: "success",
-          warnings,
-          httpStatus: params.httpStatus ?? 200,
-          contentType: "application/pdf",
-          byteLength: params.buffer.byteLength,
-        },
-        pageTexts,
-        totalPages,
-        extractedPages: pageTexts.length,
-        truncated: totalPages > MAX_PDF_PAGES,
-        omittedPages: Math.max(0, totalPages - MAX_PDF_PAGES),
-      };
-    } finally {
-      await pdf.destroy().catch(() => {});
-    }
-  })();
-
-  let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
-  const timeoutPromise = new Promise<PdfExtractionResult>((_, reject) => {
-    timeoutHandle = setTimeout(() => {
-      void loadingTask.destroy().catch(() => {});
-      reject(new Error("PDF parsing timed out"));
-    }, PARSE_TIMEOUT_MS);
-  });
-
   try {
-    return await Promise.race([parsePromise, timeoutPromise]);
+    const workerOutcome = await withWorkerSlot(() =>
+      runWorkerPdfParse(
+        params.buffer,
+        MAX_PDF_PAGES,
+        params.timeoutMs ?? PARSE_TIMEOUT_MS,
+        params.workerScriptPath
+      )
+    );
+
+    if (!workerOutcome.ok) {
+      throw new Error(workerOutcome.error || "PDF worker failed");
+    }
+
+    const totalPages = workerOutcome.totalPages ?? 0;
+    const pageTexts = workerOutcome.pageTexts ?? [];
+    const metaTitle = workerOutcome.metaTitle || params.title;
+    const warnings: string[] = [];
+
+    if (totalPages > MAX_PDF_PAGES) {
+      warnings.push(
+        `PDF truncated: processed pages 1-${MAX_PDF_PAGES} of ${totalPages}; pages ${MAX_PDF_PAGES + 1}-${totalPages} were not extracted.`
+      );
+    }
+
+    const combinedRaw = pageTexts
+      .map((p) => `### Page ${p.page}\n\n${p.text}`)
+      .join("\n\n");
+    const cleanedMarkdown = cleanExtractedMarkdown(combinedRaw);
+    const plainText = pageTexts.map((p) => `[Page ${p.page}] ${p.text}`).join("\n");
+
+    if (plainText.trim().length < 120) {
+      return failedPdfDoc({
+        ...params,
+        title: metaTitle,
+        status: "unsupported",
+        warning: "PDF appears scanned, image-only, or contains insufficient extractable text.",
+        isolatedWorker: true,
+      });
+    }
+
+    const canonicalUrl = normalizeUrl(params.finalUrl) || params.finalUrl;
+    return {
+      document: {
+        id: crypto.randomUUID(),
+        sourceId: params.sourceId,
+        requestedUrl: params.requestedUrl,
+        finalUrl: params.finalUrl,
+        canonicalUrl,
+        title: metaTitle || extractDomain(params.finalUrl),
+        domain: extractDomain(canonicalUrl),
+        author: workerOutcome.metaAuthor,
+        publishedAt: workerOutcome.metaDate,
+        fetchedAt: new Date().toISOString(),
+        markdown: cleanedMarkdown,
+        text: plainText,
+        headings: pageTexts.map((p) => `Page ${p.page}`),
+        discoveredLinks: [],
+        contentHash: computeContentHash(plainText),
+        status: "success",
+        warnings,
+        httpStatus: params.httpStatus ?? 200,
+        contentType: "application/pdf",
+        byteLength: params.buffer.byteLength,
+      },
+      pageTexts,
+      totalPages,
+      extractedPages: pageTexts.length,
+      truncated: totalPages > MAX_PDF_PAGES,
+      omittedPages: Math.max(0, totalPages - MAX_PDF_PAGES),
+      isolatedWorker: true,
+    };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     const isEncrypted = /password|encrypted/i.test(msg);
@@ -217,8 +259,7 @@ export async function parsePdfBufferSafely(params: {
       warning: isEncrypted
         ? "PDF is password-protected or encrypted."
         : `PDF extraction failed: ${msg}`,
+      isolatedWorker: true,
     });
-  } finally {
-    if (timeoutHandle) clearTimeout(timeoutHandle);
   }
 }

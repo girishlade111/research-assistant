@@ -352,10 +352,26 @@ async function parseImageOCR(file: File): Promise<string> {
   const TesseractModule = await import("tesseract.js");
   const Tesseract = TesseractModule.default || TesseractModule;
   const url = URL.createObjectURL(file);
+  let worker: Awaited<ReturnType<typeof Tesseract.createWorker>> | null = null;
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+
   try {
-    const result = await Tesseract.recognize(url, "eng");
-    return result.data.text;
+    worker = await Tesseract.createWorker("eng");
+    const recognitionPromise = worker.recognize(url).then((res) => res.data.text);
+    const timeoutPromise = new Promise<string>((_, reject) => {
+      timeoutId = setTimeout(() => {
+        if (worker) {
+          void worker.terminate().catch(() => {});
+        }
+        reject(new Error(`OCR timed out after ${FILE_LIMITS.ocrTimeoutMs}ms`));
+      }, FILE_LIMITS.ocrTimeoutMs);
+    });
+    return await Promise.race([recognitionPromise, timeoutPromise]);
   } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+    if (worker) {
+      await worker.terminate().catch(() => {});
+    }
     URL.revokeObjectURL(url);
   }
 }

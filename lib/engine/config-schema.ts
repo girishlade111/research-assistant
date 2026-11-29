@@ -73,6 +73,7 @@ export function validateEngineEnv(
   checkOptional("RESEARCH_CRAWL_REQUIRE_EGRESS_PROXY", BoolString);
   checkOptional("RESEARCH_ALLOW_DIRECT_CRAWL_DEV", BoolString);
   checkOptional("RESEARCH_DEV_ALLOW_UNAUTHENTICATED", BoolString);
+  checkOptional("RESEARCH_TRUST_PROXY_HEADERS", BoolString);
   checkOptional("RESEARCH_ALLOW_PAID_MODEL_FALLBACK", BoolString);
   checkOptional("RESEARCH_ENABLE_WEB", BoolString);
   checkOptional("RESEARCH_RETENTION_DAYS", IntRange(0, 3650));
@@ -109,6 +110,17 @@ export function validateEngineEnv(
   if (config.crawlRequireEgressProxy && !config.egressProxyUrl && !config.allowDirectCrawlDev) {
     warnings.push(
       "RESEARCH_CRAWL_REQUIRE_EGRESS_PROXY=true without RESEARCH_EGRESS_PROXY_URL; Crawl4AI egress will fail closed."
+    );
+  }
+
+  const nodeMajor = Number.parseInt(process.versions.node.split(".")[0] || "0", 10);
+  if (nodeMajor < 24) {
+    errors.push(
+      `Node.js runtime (${process.version}) is unsupported; Node.js 24 LTS (>=24 <27) is required for node:sqlite.`
+    );
+  } else if (nodeMajor !== 24) {
+    warnings.push(
+      `Running on Node.js ${process.version}; Node.js 24 LTS is the target runtime across CI and Docker.`
     );
   }
 

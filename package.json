@@ -2,6 +2,9 @@
   "name": "research-agent",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": ">=24 <27"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -11,7 +14,12 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "diagnose": "node scripts/diagnose.mjs",
+    "infra:check": "node scripts/infra.mjs check",
+    "infra:up": "node scripts/infra.mjs up",
+    "infra:down": "node scripts/infra.mjs down",
+    "infra:logs": "node scripts/infra.mjs logs",
     "test:e2e": "node scripts/browser-e2e.mjs",
+    "test:live": "node scripts/live-integration.mjs",
     "db:backup": "node scripts/backup.mjs",
     "db:restore": "node scripts/restore.mjs"
   },

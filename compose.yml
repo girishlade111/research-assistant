@@ -3,6 +3,8 @@ services:
     image: ubuntu/squid:6.6-24.04_beta
     container_name: resagent-egress-proxy
     restart: unless-stopped
+    ports:
+      - "127.0.0.1:3128:3128"
     volumes:
       - ./infrastructure/security/crawler-egress-policy/squid.conf:/etc/squid/squid.conf:ro
     networks:

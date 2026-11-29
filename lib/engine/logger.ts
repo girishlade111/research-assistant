@@ -51,6 +51,14 @@ const CONTENT_KEYS = new Set([
   "rawcontent",
   "attachmentcontent",
   "prompt",
+  "query",
+  "searchquery",
+  "userquery",
+  "quote",
+  "passage",
+  "markdown",
+  "evidence",
+  "snippet",
 ]);
 
 export function redactString(input: string): string {
@@ -79,11 +87,17 @@ export function redactObject(value: unknown, depth: number = 0, level: LogLevel 
       normalized.includes("api_key") ||
       normalized.includes("token") ||
       normalized.includes("authorization") ||
-      normalized.includes("cookie")
+      normalized.includes("cookie") ||
+      normalized.includes("credential") ||
+      normalized.includes("passphrase") ||
+      normalized.includes("privatekey")
     ) {
       out[k] = "[REDACTED]";
-    } else if (level !== "debug" && CONTENT_KEYS.has(normalized) && typeof v === "string") {
-      out[k] = `[REDACTED_CONTENT len=${v.length}]`;
+    } else if (level !== "debug" && CONTENT_KEYS.has(normalized)) {
+      out[k] =
+        typeof v === "string"
+          ? `[REDACTED_CONTENT len=${v.length}]`
+          : "[REDACTED_CONTENT]";
     } else {
       out[k] = redactObject(v, depth + 1, level);
     }

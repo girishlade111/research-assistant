@@ -12,6 +12,8 @@ import type {
 } from "../types";
 import { createNewResearchId, runDeepResearchOrchestrator } from "../orchestrator";
 import {
+  SHUTDOWN_ABORT_REASON,
+  isShutdownAbortSignal,
   registerRunAbortController,
   triggerCooperativeCancellation,
   unregisterRunAbortController,
@@ -30,7 +32,17 @@ interface ActiveJobEntry {
 }
 
 const globalWorkerKey = "__resagent_active_jobs__";
+const globalShutdownFlagKey = "__resagent_shutting_down__";
+const globalShutdownHandlersKey = "__resagent_shutdown_handlers__";
 const g = globalThis as Record<string, unknown>;
+
+export function isServerShuttingDown(): boolean {
+  return Boolean(g[globalShutdownFlagKey]);
+}
+
+export function resetShutdownStateForTest(): void {
+  g[globalShutdownFlagKey] = false;
+}
 
 function getActiveJobs(): Map<string, ActiveJobEntry> {
   if (!g[globalWorkerKey]) {
@@ -61,6 +73,14 @@ export function enqueueResearchJob(params: EnqueueResearchJobParams): {
   reused: boolean;
   promise: Promise<ResearchResult>;
 } {
+  if (isServerShuttingDown()) {
+    throw new ResearchError(
+      "Server is shutting down; not accepting new research jobs.",
+      "worker_failure",
+      { statusCode: 503, retryable: true }
+    );
+  }
+
   const repo = params.repository ?? getResearchRepository();
   const env = getEngineEnvConfig();
   const activeJobs = getActiveJobs();
@@ -77,6 +97,15 @@ export function enqueueResearchJob(params: EnqueueResearchJobParams): {
       if (savedReport) {
         return { run: existing, reused: true, promise: Promise.resolve(savedReport) };
       }
+      if (existing.state === "FAILED" || existing.state === "CANCELLED") {
+        throw new ResearchError(
+          `Previous request with this idempotency key ended as ${existing.state}`,
+          existing.state === "CANCELLED" ? "research_cancelled" : "worker_failure",
+          { statusCode: 409, retryable: false }
+        );
+      }
+      const resumed = resumeResearchJob(existing.id, params.apiKeys, repo);
+      return { run: resumed.run, reused: true, promise: resumed.promise };
     }
   }
 
