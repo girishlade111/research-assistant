@@ -1,0 +1,27 @@
+{
+  "openAndPartialBugs": [
+    { "id": "BUG-002", "severity": "HIGH", "status": "partially_resolved", "remaining": "Per-request CSP nonces replacing script-src 'unsafe-inline'." },
+    { "id": "BUG-004", "severity": "MEDIUM", "status": "open", "remaining": "Distributed cross-worker cancellation pub/sub." },
+    { "id": "BUG-010", "severity": "MEDIUM", "status": "partially_resolved", "remaining": "Full decomposition of app/page.tsx and SSR history hydration." },
+    { "id": "BUG-011", "severity": "MEDIUM", "status": "partially_resolved", "remaining": "Target Node 24 LTS cleanly across host, container, and official SQLite types." },
+    { "id": "BUG-012", "severity": "LOW", "status": "open", "remaining": "Upgrade @types/node from ^20 to ^24." },
+    { "id": "BUG-013", "severity": "LOW", "status": "open", "remaining": "Move shadcn CLI out of production dependencies." },
+    { "id": "BUG-016", "severity": "LOW", "status": "open", "remaining": "Shared search cache for multi-worker deployments." },
+    { "id": "BUG-017", "severity": "MEDIUM", "status": "partially_resolved", "remaining": "Prometheus/OpenTelemetry metrics and dashboards." },
+    { "id": "BUG-019", "severity": "MEDIUM", "status": "open", "remaining": "Separate background research worker process/container." },
+    { "id": "BUG-026", "severity": "MEDIUM", "status": "partially_resolved", "remaining": "Worker-thread or container sandbox isolation for DOCX/mammoth and untrusted client uploads." },
+    { "id": "BUG-030", "severity": "MEDIUM", "status": "partially_resolved", "remaining": "Full WCAG audit including image alt attributes and keyboard trap checks across all dialogs." },
+    { "id": "BUG-033", "severity": "LOW", "status": "open", "remaining": "Vitest coverage provider (@vitest/coverage-v8) and empirical thresholds in CI." },
+    { "id": "BUG-034", "severity": "LOW", "status": "open", "remaining": "OpenAPI 3.1 spec and API contract tests." },
+    { "id": "BUG-035", "severity": "LOW", "status": "open", "remaining": "Cursor pagination on GET /api/research/history." },
+    { "id": "BUG-040", "severity": "LOW", "status": "open", "remaining": "Verify registry SHA256 image digests in Dockerfile and add SBOM/Trivy scan." },
+    { "id": "BUG-044", "severity": "LOW", "status": "open", "remaining": "Wire benchmark/harness.ts into CI evaluation workflow." },
+    { "id": "BUG-045", "severity": "LOW", "status": "partially_resolved", "remaining": "Automated regex/NER PII warning on attachment upload." }
+  ],
+  "environmentBlockers": [
+    "Docker Desktop / Docker Engine absent on Windows host; WSL 2 has zero installed distros.",
+    "SearXNG (:8080), Crawl4AI (:11235), and Squid (:3128) unreachable.",
+    "NVIDIA_API_KEY unset.",
+    "OpenRouter live API requests require explicit user authorization."
+  ]
+}

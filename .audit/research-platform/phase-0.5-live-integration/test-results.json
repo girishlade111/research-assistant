@@ -1,0 +1,47 @@
+{
+  "vitest": {
+    "command": "npm test",
+    "exitCode": 0,
+    "testFilesPassed": 21,
+    "testFilesTotal": 21,
+    "testsPassed": 119,
+    "testsTotal": 119,
+    "durationSeconds": 10.8,
+    "files": [
+      { "file": "tests/db-migrations-and-budgets.test.ts", "tests": 6, "durationMs": 984 },
+      { "file": "tests/security-routes.test.ts", "tests": 5, "durationMs": 178 },
+      { "file": "tests/security.test.ts", "tests": 6, "durationMs": 180 },
+      { "file": "tests/shutdown-and-isolation.test.ts", "tests": 4, "durationMs": 1600 },
+      { "file": "tests/chat-and-retrieval.test.ts", "tests": 3, "durationMs": 1729 },
+      { "file": "tests/context-and-streaming.test.ts", "tests": 7, "durationMs": 1503 },
+      { "file": "tests/pdf-and-academic.test.ts", "tests": 3, "durationMs": 1897 },
+      { "file": "tests/search.test.ts", "tests": 7, "durationMs": 2538 },
+      { "file": "tests/diagnostics-and-planning.test.ts", "tests": 3, "durationMs": 649 },
+      { "file": "tests/verification-and-worker.test.ts", "tests": 7, "durationMs": 1000 },
+      { "file": "tests/file-safety.test.ts", "tests": 4, "durationMs": 90 },
+      { "file": "tests/crawler.test.ts", "tests": 4, "durationMs": 550 },
+      { "file": "tests/startup-recovery.test.ts", "tests": 5, "durationMs": 305 },
+      { "file": "tests/worker-and-sse.test.ts", "tests": 4, "durationMs": 179 },
+      { "file": "tests/health-and-providers.test.ts", "tests": 5, "durationMs": 218 },
+      { "file": "tests/security-hardening.test.ts", "tests": 4, "durationMs": 225 },
+      { "file": "tests/verification-adversarial.test.ts", "tests": 30, "durationMs": 126 },
+      { "file": "tests/engine.test.ts", "tests": 6, "durationMs": 71 },
+      { "file": "tests/citations.test.ts", "tests": 2, "durationMs": 14 },
+      { "file": "tests/frontend-regression.test.ts", "tests": 2, "durationMs": 13 },
+      { "file": "tests/budget.test.ts", "tests": 2, "durationMs": 12 }
+    ]
+  },
+  "staticAndBuild": {
+    "typecheck": { "exitCode": 0 },
+    "lint": { "exitCode": 0 },
+    "build": { "exitCode": 0 }
+  },
+  "mockE2e": {
+    "command": "npm run test:e2e",
+    "exitCode": 0,
+    "consoleErrorsCount": 1,
+    "pageErrorsCount": 0,
+    "cspViolationsCount": 0,
+    "mobileHorizontalOverflow": false
+  }
+}
