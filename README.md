@@ -45,15 +45,21 @@ Copy `env.example` to `.env.local` and configure:
 - `RESEARCH_ACCESS_SECRET` (required in production; fails closed if omitted when `NODE_ENV=production`)
 - `RESEARCH_DATABASE_PATH` (default `./data/resagent.db`)
 
-### 3. Run Application & Checks
+### 3. Run Application, Diagnostics & Checks
 ```bash
 npm install
+npm run diagnose   # Inspect config, SQLite, local SearXNG/Crawl4AI/Squid reachability (no paid AI calls)
 npm run dev        # Start Next.js development server on http://localhost:3000
 npm run typecheck  # TypeScript validation
 npm run lint       # ESLint
 npm test           # Vitest automated suite
 npm run build      # Production standalone build
+npm run test:e2e   # Portable Playwright browser smoke test against mock infra
+npm run db:backup  # Create WAL-safe verified SQLite snapshot
+npm run db:restore # Restore verified SQLite backup snapshot
 ```
+
+> **Deployment Topology Constraint:** ResAgent runs as a **single long-lived Node.js process** backed by local SQLite (`node:sqlite`, WAL mode) and an in-process background research worker. Short-timeout serverless functions and multi-instance horizontal scaling with shared local SQLite are **unsupported**.
 
 ## Research Modes & Budgets
 
@@ -78,6 +84,6 @@ npm run build      # Production standalone build
 
 ## Implementation & Verification Status
 
-- `IMPLEMENTED` & `AUTOMATED-TEST-VERIFIED`: Orchestrator state machine, SearXNG/Crawl4AI/PDF/academic adapters, `egressFetch` proxy tunneling, SSRF/DNS/prompt-injection defenses, 3-layer verification, contradiction detection, budgets, SQLite repository + startup worker recovery + lease fencing, operator auth, SSE replay, and exports.
-- `IMPLEMENTED BUT NOT LIVE-VERIFIED`: Docker Compose (`egress-proxy`, `searxng`, `crawl4ai`) and live NVIDIA/OpenRouter LLM calls (pending Docker runtime and API keys on host).
-- `PLANNED` / `UNSUPPORTED`: PostgreSQL `ResearchRepository` driver (`PLANNED`), multi-user OAuth (`PLANNED`), short-timeout serverless deployment (`UNSUPPORTED`).
+- **Implemented & Automated-Test-Verified**: Deterministic 16-state orchestrator, fast chat mode, SearXNG/Crawl4AI/PDF/academic adapters, `egressFetch` proxy tunneling, SSRF/DNS/prompt-injection defenses, 3-layer verification + adversarial citation checks, contradiction detection, atomic daily & per-run budgets, SQLite versioned migrations + WAL-safe backup/restore + archive-before-delete retention, startup recovery, `proxy.ts` + per-route auth + persistent SQLite rate limiting, SSE replay, and Markdown/PDF exports.
+- **Implemented, Pending Live External Verification on Host**: Docker Compose stack (`egress-proxy`, `searxng`, `crawl4ai` — Docker not installed on audited Windows host) and live NVIDIA NIM / OpenRouter API runs (not executed during automated tests to avoid unauthorized provider charges).
+- **Planned / Unsupported**: Multi-user OAuth, workspaces/projects, custom skills/agents, MCP integrations, vector/RAG databases, PostgreSQL driver (`PLANNED`); video/audio ingestion and short-timeout serverless deployment (`UNSUPPORTED`).

@@ -1,14 +1,48 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
 
-const CHROME_PATH = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
-const APP_PORT = 3121;
-const BASE_URL = `http://127.0.0.1:${APP_PORT}`;
+function resolveBrowserExecutable() {
+  const candidates = [
+    process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE,
+    process.env.CHROME_PATH,
+    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+    process.env.LOCALAPPDATA
+      ? path.join(process.env.LOCALAPPDATA, "Google\\Chrome\\Application\\chrome.exe")
+      : "",
+    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+    "/usr/bin/google-chrome",
+  ].filter(Boolean);
+
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return undefined;
+}
+
+async function resolvePort() {
+  if (process.env.E2E_PORT) {
+    return Number.parseInt(process.env.E2E_PORT, 10);
+  }
+  return await new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.listen(0, "127.0.0.1", () => {
+      const addr = srv.address();
+      const port = typeof addr === "object" && addr ? addr.port : 3121;
+      srv.close(() => resolve(port));
+    });
+    srv.on("error", reject);
+  });
+}
 
 async function waitForServer(url, timeoutMs = 20_000) {
   const start = Date.now();
@@ -25,9 +59,9 @@ async function waitForServer(url, timeoutMs = 20_000) {
 }
 
 async function main() {
-  if (!fs.existsSync(CHROME_PATH)) {
-    throw new Error(`Chrome not found at ${CHROME_PATH}`);
-  }
+  const executablePath = resolveBrowserExecutable();
+  const appPort = await resolvePort();
+  const BASE_URL = (process.env.E2E_BASE_URL || `http://127.0.0.1:${appPort}`).replace(/\/+$/, "");
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "resagent-e2e-"));
   const dbPath = path.join(tmpDir, "e2e.db");
@@ -95,14 +129,14 @@ async function main() {
   const nextBin = path.join(process.cwd(), "node_modules", "next", "dist", "bin", "next");
   const nextProc = spawn(
     process.execPath,
-    [nextBin, "start", "-p", String(APP_PORT), "-H", "127.0.0.1"],
+    [nextBin, "start", "-p", String(appPort), "-H", "127.0.0.1"],
     {
       cwd: process.cwd(),
       stdio: ["ignore", "pipe", "pipe"],
       env: {
         ...process.env,
         NODE_ENV: "production",
-        PORT: String(APP_PORT),
+        PORT: String(appPort),
         RESEARCH_DATABASE_PATH: dbPath,
         RESEARCH_ACCESS_SECRET: "e2e-test-operator-secret",
         RESEARCH_DEV_ALLOW_UNAUTHENTICATED: "false",
@@ -110,6 +144,7 @@ async function main() {
         CRAWL4AI_URL: infraUrl,
         RESEARCH_CRAWL_REQUIRE_EGRESS_PROXY: "false",
         NVIDIA_API_KEY: "nvapi-e2e-placeholder-not-real",
+        OPENROUTER_API_KEY: "",
       },
     }
   );
@@ -122,7 +157,7 @@ async function main() {
     await waitForServer(`${BASE_URL}/api/health`);
 
     const browser = await chromium.launch({
-      executablePath: CHROME_PATH,
+      ...(executablePath ? { executablePath } : {}),
       headless: true,
     });
 
