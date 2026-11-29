@@ -39,7 +39,7 @@ import { generateGroundedReport } from "./report/writer";
 import { runReportQualityGate } from "./report/quality-gate";
 import type { ResearchRepository } from "./run/store";
 import { getResearchEventHub } from "./run/events";
-import { isRunCancelled } from "./run/cancellation";
+import { isRunCancelled, isShutdownAbortSignal } from "./run/cancellation";
 import {
   loadRunCheckpoint,
   saveRunCheckpoint,
@@ -155,6 +155,13 @@ export async function runDeepResearchOrchestrator(
   };
 
   const checkCancelled = () => {
+    if (isShutdownAbortSignal(signal)) {
+      throw new ResearchError(
+        "Server shutting down; checkpoint saved for recovery",
+        "worker_failure",
+        { retryable: true, details: { shutdown: true } }
+      );
+    }
     if (input.workerId && !repository.isLeaseOwner(researchId, input.workerId)) {
       throw new ResearchError("Lost worker lease ownership (fenced)", "worker_failure", {
         retryable: false,
@@ -860,6 +867,30 @@ export async function runDeepResearchOrchestrator(
 
     return result;
   } catch (err) {
+    const isShutdown =
+      isShutdownAbortSignal(signal) ||
+      (err instanceof ResearchError && Boolean(err.details?.shutdown));
+
+    if (isShutdown) {
+      saveRunCheckpoint(repository, researchId, currentState, stateData);
+      repository.updateRunState(researchId, currentState, {
+        workerId: undefined,
+        leaseExpiresAt: undefined,
+        partialReason: "Paused due to server shutdown; eligible for resume",
+      });
+      logWarn("Research run paused cleanly for graceful shutdown", {
+        researchId,
+        state: currentState,
+      });
+      throw err instanceof ResearchError
+        ? err
+        : new ResearchError(
+            "Server shutting down; checkpoint saved for recovery",
+            "worker_failure",
+            { retryable: true, details: { shutdown: true } }
+          );
+    }
+
     const isCancel =
       (err instanceof ResearchError && err.kind === "research_cancelled") ||
       isRunCancelled(repository, researchId, signal);

@@ -660,5 +660,6 @@ export interface ChatMessage {
   statusMessage: string | null;
   isStreaming: boolean;
   isLoading: boolean;
+  resumable?: boolean;
   error: string | null;
 }

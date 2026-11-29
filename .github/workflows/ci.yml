@@ -37,3 +37,8 @@ jobs:
         run: npm run build
         env:
           NEXT_TELEMETRY_DISABLED: "1"
+
+      - name: Run mocked browser E2E suite
+        run: npm run test:e2e
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"

@@ -88,6 +88,7 @@ function checkDatabase(dbPath) {
       ready: false,
       tables: 0,
       userVersion: null,
+      nonTerminalRuns: 0,
       error: "Database file does not exist yet (will initialize on app start)",
     };
   }
@@ -120,6 +121,7 @@ function checkDatabase(dbPath) {
       ready: false,
       tables: 0,
       userVersion: null,
+      nonTerminalRuns: 0,
       error: err instanceof Error ? err.message : String(err),
     };
   }
@@ -146,7 +148,18 @@ function findLocalBrowser() {
   return { found: false, kind: null };
 }
 
+function parseCliArgs(argv) {
+  let strict = false;
+  let capability = null;
+  for (const arg of argv) {
+    if (arg === "--strict") strict = true;
+    else if (arg.startsWith("--capability=")) capability = arg.slice("--capability=".length).trim().toLowerCase();
+  }
+  return { strict, capability };
+}
+
 async function main() {
+  const { strict, capability } = parseCliArgs(process.argv.slice(2));
   const root = process.cwd();
   loadEnvFile(path.join(root, ".env.local"));
   loadEnvFile(path.join(root, ".env"));
@@ -158,8 +171,13 @@ async function main() {
 
   const nvidiaConfigured = Boolean(process.env.NVIDIA_API_KEY?.trim());
   const openrouterConfigured = Boolean(process.env.OPENROUTER_API_KEY?.trim());
+  const anyProviderConfigured = nvidiaConfigured || openrouterConfigured;
   const accessSecretConfigured = Boolean(process.env.RESEARCH_ACCESS_SECRET?.trim());
   const allowPaidFallback = (process.env.RESEARCH_ALLOW_PAID_MODEL_FALLBACK || "false").toLowerCase() === "true";
+  const crawlRequireEgressProxy = (process.env.RESEARCH_CRAWL_REQUIRE_EGRESS_PROXY || "true").toLowerCase() === "true";
+
+  const nodeMajor = Number.parseInt(process.versions.node.split(".")[0] || "0", 10);
+  const nodeCompatible = nodeMajor >= 24 && nodeMajor < 27;
 
   const [searxng, crawl4ai, nextjs, egressProxy] = await Promise.all([
     probeHttp(`${searxngUrl}/search?q=health&format=json`, 2500),
@@ -170,22 +188,85 @@ async function main() {
 
   const sqlite = checkDatabase(dbPath);
   const browser = findLocalBrowser();
+  const devAllowUnauth = (process.env.RESEARCH_DEV_ALLOW_UNAUTHENTICATED || "false").toLowerCase() === "true";
+
+  // Provider key presence is CONFIGURED / NOT_TESTED until an authorized live check verifies execution
+  const openrouterStatus = openrouterConfigured ? "NOT_TESTED" : "UNAVAILABLE";
+  const nvidiaStatus = nvidiaConfigured ? "NOT_TESTED" : "UNAVAILABLE";
+  const egressStatus = !crawlRequireEgressProxy
+    ? "NOT_REQUIRED"
+    : !proxyUrl
+      ? "UNAVAILABLE"
+      : egressProxy.ready
+        ? "READY"
+        : "UNAVAILABLE";
+
+  const dependencies = {
+    nodeRuntime: nodeMajor === 24 ? "READY" : nodeCompatible ? "DEGRADED" : "UNAVAILABLE",
+    appProcess: nextjs.ready ? "READY" : "UNAVAILABLE",
+    authentication: accessSecretConfigured ? "CONFIGURED" : devAllowUnauth ? "DEGRADED" : "AUTH_REQUIRED",
+    database: sqlite.ready ? "READY" : "UNAVAILABLE",
+    openrouterProvider: openrouterStatus,
+    nvidiaProvider: nvidiaStatus,
+    searxng: searxng.ready ? "READY" : "UNAVAILABLE",
+    crawl4ai: crawl4ai.ready ? "READY" : "UNAVAILABLE",
+    squidEgressProxy: egressStatus,
+    browser: browser.found ? "READY" : "UNAVAILABLE",
+  };
+
+  const capabilities = {
+    applicationProcess: nextjs.ready,
+    authentication: accessSecretConfigured || devAllowUnauth,
+    database: sqlite.ready,
+    normalChat: anyProviderConfigured,
+    corpusMode: anyProviderConfigured,
+    webSearch: anyProviderConfigured && searxng.ready,
+    deepResearch:
+      anyProviderConfigured &&
+      sqlite.ready &&
+      searxng.ready &&
+      crawl4ai.ready &&
+      (!crawlRequireEgressProxy || egressProxy.ready),
+    researchPlanning: anyProviderConfigured,
+    fileProcessing: true,
+    reportExport: true,
+    browserTesting: browser.found,
+  };
+
+  const capabilityStatusMap = {
+    chat: capabilities.normalChat && dependencies.database === "READY",
+    normal_chat: capabilities.normalChat && dependencies.database === "READY",
+    corpus: capabilities.corpusMode && dependencies.database === "READY",
+    planning: capabilities.researchPlanning,
+    search: capabilities.webSearch,
+    web_search: capabilities.webSearch,
+    research: capabilities.deepResearch,
+    deep_research: capabilities.deepResearch,
+    attachments: capabilities.fileProcessing,
+    export: capabilities.reportExport,
+    browser: capabilities.browserTesting,
+    all: capabilities.deepResearch && capabilities.normalChat && nodeCompatible,
+  };
 
   const report = {
     timestamp: new Date().toISOString(),
     runtime: {
       node: process.version,
+      targetLts: "v24",
+      supportedRange: ">=24 <27",
+      compatible: nodeCompatible,
       platform: process.platform,
     },
     configuration: {
       nvidiaKeyConfigured: nvidiaConfigured,
       openrouterKeyConfigured: openrouterConfigured,
-      anyProviderConfigured: nvidiaConfigured || openrouterConfigured,
+      anyProviderConfigured,
       accessSecretConfigured,
       allowPaidModelFallback: allowPaidFallback,
-      crawlRequireEgressProxy: (process.env.RESEARCH_CRAWL_REQUIRE_EGRESS_PROXY || "true").toLowerCase() === "true",
+      crawlRequireEgressProxy,
       egressProxyConfigured: Boolean(proxyUrl),
     },
+    dependencies,
     services: {
       nextjsApp: { endpoint: "http://127.0.0.1:3000", ...nextjs },
       sqlite: { pathRedacted: path.basename(dbPath), ...sqlite },
@@ -195,19 +276,33 @@ async function main() {
       browser,
     },
     capabilities: {
-      normalChat: nvidiaConfigured || openrouterConfigured,
-      corpusMode: nvidiaConfigured || openrouterConfigured,
-      webSearch: (nvidiaConfigured || openrouterConfigured) && searxng.ready,
-      deepResearch:
-        (nvidiaConfigured || openrouterConfigured) &&
-        sqlite.ready &&
-        searxng.ready &&
-        crawl4ai.ready,
-      fileProcessing: true,
+      normalChat: capabilities.normalChat,
+      corpusMode: capabilities.corpusMode,
+      webSearch: capabilities.webSearch,
+      deepResearch: capabilities.deepResearch,
+      researchPlanning: capabilities.researchPlanning,
+      fileProcessing: capabilities.fileProcessing,
+      reportExport: capabilities.reportExport,
+      browserTesting: capabilities.browserTesting,
+      applicationProcess: capabilities.applicationProcess,
+      authentication: capabilities.authentication,
+      database: capabilities.database,
     },
   };
 
   console.log(JSON.stringify(report, null, 2));
+
+  if (strict || capability) {
+    const key = capability || "all";
+    if (!(key in capabilityStatusMap)) {
+      console.error(`Unknown capability '${key}'. Valid: ${Object.keys(capabilityStatusMap).join(", ")}`);
+      process.exit(2);
+    }
+    if (!capabilityStatusMap[key]) {
+      console.error(`Strict readiness check FAILED for capability '${key}'.`);
+      process.exit(1);
+    }
+  }
 }
 
 main().catch((err) => {

@@ -81,12 +81,14 @@ const ChatMessageBubble = memo(
     onExport,
     onToggleSteps,
     onRegenerate,
+    onResumeRun,
   }: {
     message: ChatMessage;
     canRegenerate: boolean;
     onExport: (result: ResearchResult, format: "md" | "pdf" | "txt") => void;
     onToggleSteps: (id: string) => void;
     onRegenerate: () => void;
+    onResumeRun?: (researchId: string) => void;
   }) {
     const [copied, setCopied] = useState(false);
 
@@ -153,9 +155,23 @@ const ChatMessageBubble = memo(
             message.steps.length === 0 &&
             !message.streamingText &&
             message.sections.length === 0 && (
-              <div className="flex items-center gap-2 py-1 text-sm text-muted-foreground">
+              <div
+                role="status"
+                aria-live="polite"
+                className="flex flex-wrap items-center gap-2 py-1 text-sm text-muted-foreground"
+              >
                 <span className="h-2 w-2 rounded-full bg-foreground/70 animate-pulse" />
                 <span>{message.statusMessage}</span>
+                {message.resumable && message.researchId && onResumeRun && (
+                  <button
+                    type="button"
+                    onClick={() => onResumeRun(message.researchId!)}
+                    className="ml-2 inline-flex h-7 items-center gap-1.5 rounded-lg border border-border bg-[#262626] px-2.5 text-xs font-medium text-foreground hover:bg-[#323232]"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    <span>Resume research</span>
+                  </button>
+                )}
               </div>
             )}
 
@@ -171,7 +187,10 @@ const ChatMessageBubble = memo(
 
           {/* Error */}
           {message.error && (
-            <div className="mt-2 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+            <div
+              role="alert"
+              className="mt-2 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+            >
               {message.error}
             </div>
           )}

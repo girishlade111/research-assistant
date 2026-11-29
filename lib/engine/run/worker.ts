@@ -208,6 +208,22 @@ export function launchWorkerExecution(
       };
       if (err instanceof ResearchError && err.kind === "research_cancelled") {
         safeEmit("done", { researchId: run.id, status: "CANCELLED" });
+      } else if (
+        isShutdownAbortSignal(controller.signal) ||
+        (err instanceof ResearchError && Boolean(err.details?.shutdown))
+      ) {
+        try {
+          hub.publish(repo, run.id, "warning", {
+            kind: "server_shutdown",
+            message: "Server shutting down; checkpoint preserved for recovery.",
+          });
+        } catch {
+          // ignore if DB already closed on timeout
+        }
+        safeEmit("error", {
+          message: "Server shutting down; research paused cleanly at checkpoint and can be resumed.",
+        });
+        safeEmit("done", { researchId: run.id, status: "PAUSED" });
       } else {
         safeEmit("error", { message: msg });
         safeEmit("done", { researchId: run.id, status: "FAILED" });
@@ -237,6 +253,13 @@ export function resumeResearchJob(
   apiKeys: ApiKeys,
   repo: ResearchRepository = getResearchRepository()
 ): { run: ResearchRunRecord; promise: Promise<ResearchResult> } {
+  if (isServerShuttingDown()) {
+    throw new ResearchError(
+      "Server is shutting down; resume requests are rejected.",
+      "worker_failure",
+      { statusCode: 503, retryable: true }
+    );
+  }
   const run = repo.getRun(researchId);
   if (!run) {
     throw new ResearchError("Research run not found", "invalid_request", {
@@ -523,4 +546,120 @@ export function getActiveJobPromise(researchId: string): Promise<ResearchResult>
 
 export function getActiveJobCount(): number {
   return getActiveJobs().size;
+}
+
+export interface ShutdownReport {
+  signal: string;
+  activeAtStart: number;
+  drainedCleanly: boolean;
+  timedOut: boolean;
+  elapsedMs: number;
+  repositoryClosed: boolean;
+}
+
+/**
+ * Coordinates a bounded graceful shutdown:
+ * stops accepting new jobs, signals active loops via SHUTDOWN_ABORT_REASON (preserving
+ * recoverable non-terminal state and checkpoints), waits up to timeoutMs for active promises
+ * before clearing leases and closing default SQLite handles. Never calls process.exit prematurely.
+ */
+export async function initiateGracefulShutdown(
+  signalName: string = "SIGTERM",
+  options?: {
+    timeoutMs?: number;
+    repository?: ResearchRepository;
+  }
+): Promise<ShutdownReport> {
+  const startedAt = Date.now();
+  const timeoutMs = Math.max(100, options?.timeoutMs ?? 8_000);
+  g[globalShutdownFlagKey] = true;
+
+  const activeJobs = getActiveJobs();
+  const entries = Array.from(activeJobs.values());
+  const activeAtStart = entries.length;
+
+  logWarn("Graceful shutdown initiated", {
+    signal: signalName,
+    activeJobs: activeAtStart,
+    timeoutMs,
+  });
+
+  for (const entry of entries) {
+    if (!entry.controller.signal.aborted) {
+      entry.controller.abort(SHUTDOWN_ABORT_REASON);
+    }
+  }
+
+  let timedOut = false;
+  if (entries.length > 0) {
+    const settled = await Promise.race([
+      Promise.allSettled(entries.map((e) => e.promise)).then(() => true),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), timeoutMs)),
+    ]);
+    timedOut = !settled;
+  }
+
+  const repo = options?.repository ?? getResearchRepository();
+  let repositoryClosed = false;
+  if (!timedOut) {
+    for (const entry of entries) {
+      try {
+        const current = repo.getRun(entry.researchId);
+        if (current && !TERMINAL_STATES.has(current.state)) {
+          repo.updateRunState(entry.researchId, current.state, {
+            workerId: undefined,
+            leaseExpiresAt: undefined,
+          });
+        }
+      } catch {
+        // ignore if run state unchanged or DB closed
+      }
+    }
+  }
+
+  try {
+    repo.close();
+    repositoryClosed = true;
+  } catch {
+    repositoryClosed = false;
+  }
+
+  const elapsedMs = Date.now() - startedAt;
+  logInfo("Graceful shutdown complete", {
+    signal: signalName,
+    activeAtStart,
+    timedOut,
+    elapsedMs,
+    repositoryClosed,
+  });
+
+  return {
+    signal: signalName,
+    activeAtStart,
+    drainedCleanly: !timedOut,
+    timedOut,
+    elapsedMs,
+    repositoryClosed,
+  };
+}
+
+export function registerGracefulShutdownHandlers(): boolean {
+  if (g[globalShutdownHandlersKey]) {
+    return false;
+  }
+  g[globalShutdownHandlersKey] = true;
+
+  const handleSignal = (sig: NodeJS.Signals) => {
+    if (isServerShuttingDown()) return;
+    void initiateGracefulShutdown(sig).catch((err) => {
+      logError("Graceful shutdown failed", {
+        signal: sig,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    });
+  };
+
+  process.once("SIGTERM", handleSignal);
+  process.once("SIGINT", handleSignal);
+  return true;
 }

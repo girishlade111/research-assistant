@@ -10,7 +10,11 @@ export async function register() {
 
   try {
     const [
-      { recoverStaleJobsOnStartup, setStartupRecoveryStatus },
+      {
+        recoverStaleJobsOnStartup,
+        registerGracefulShutdownHandlers,
+        setStartupRecoveryStatus,
+      },
       { getApiKeysFromEnv },
       { validateEngineEnv },
       { logError, logWarn },
@@ -20,6 +24,8 @@ export async function register() {
       import("@/lib/engine/config-schema"),
       import("@/lib/engine/logger"),
     ]);
+
+    registerGracefulShutdownHandlers();
 
     const envCheck = validateEngineEnv();
     for (const warning of envCheck.warnings) {
