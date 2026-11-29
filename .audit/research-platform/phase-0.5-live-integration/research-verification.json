@@ -1,0 +1,22 @@
+{
+  "genuineLiveDeepResearch": {
+    "status": "BLOCKED",
+    "reason": "Requires running SearXNG/Crawl4AI/Squid Docker services AND authorized live LLM provider calls."
+  },
+  "mockedDeepResearchOrchestrator": {
+    "status": "PASS_MOCKED",
+    "verifiedSuites": [
+      "tests/worker-and-sse.test.ts",
+      "tests/startup-recovery.test.ts",
+      "tests/verification-and-worker.test.ts",
+      "tests/verification-adversarial.test.ts",
+      "tests/shutdown-and-isolation.test.ts",
+      "npm run test:e2e"
+    ]
+  },
+  "citationAndNumericalVerification": {
+    "status": "PASS_MOCKED",
+    "adversarialTests": 30,
+    "liveValidationStatus": "BLOCKED"
+  }
+}

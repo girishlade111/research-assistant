@@ -1,0 +1,22 @@
+{
+  "openrouter": {
+    "keyConfigured": true,
+    "liveVerification": "NOT_TESTED",
+    "reason": "External/billable live provider requests require explicit user authorization prior to execution.",
+    "mockedVerification": "PASS_MOCKED"
+  },
+  "nvidia": {
+    "keyConfigured": false,
+    "liveVerification": "BLOCKED",
+    "reason": "NVIDIA_API_KEY is empty in .env and .env.local.",
+    "mockedVerification": "PASS_MOCKED"
+  },
+  "paidModelFallback": {
+    "enabled": false,
+    "enforcedInCode": true
+  },
+  "errorTaxonomy": {
+    "codesCount": 15,
+    "verifiedStatus": "PASS_MOCKED"
+  }
+}
