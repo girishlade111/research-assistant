@@ -33,6 +33,8 @@ export interface BenchmarkCaseMetrics {
   controlKind: "positive_control" | "negative_or_offline_control";
   expectedState: "COMPLETED" | "PARTIAL" | "FAILED";
   matchedExpectation: boolean;
+  partialReason?: string;
+  qualityNotes?: string[];
   category: BenchmarkCase["category"];
   terminalState: string;
   searchQueries: number;
@@ -524,6 +526,8 @@ export async function runControlledBenchmarkSuite(
         controlKind,
         expectedState,
         matchedExpectation: terminalState === expectedState,
+        partialReason: result.metadata.partialReason,
+        qualityNotes: result.metadata.qualityNotes,
         category: testCase.category,
         terminalState,
         searchQueries: budget?.searchQueries ?? 0,

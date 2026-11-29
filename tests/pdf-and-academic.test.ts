@@ -102,9 +102,10 @@ describe("Remote PDF Extraction, Academic APIs & Controlled Benchmark Harness", 
     expect(oaResults[0].url).toContain("arxiv.org");
   });
 
-  it("executes the controlled 7-case research benchmark suite deterministically", async () => {
+  it("executes the controlled 9-case research benchmark suite deterministically", async () => {
     const benchmark = await runControlledBenchmarkSuite();
-    expect(benchmark.summary.totalCases).toBe(7);
+    expect(benchmark.summary.totalCases).toBe(9);
+    expect(benchmark.summary.positiveControlsTotal).toBe(2);
     expect(benchmark.summary.avgCitationResolutionRate).toBe(1);
 
     const confCase = benchmark.cases.find((c) => c.category === "conflicting");
