@@ -348,18 +348,20 @@ function createPositiveControlNvidiaFetch(
         })),
       });
     } else {
-      // Grounded synthesis report
+      // Grounded synthesis report respecting actual [S#] ordering in PERMITTED SOURCES
+      const nextKey = userPrompt.includes("[S1] Next.js") ? "[S1]" : "[S2]";
+      const astroKey = nextKey === "[S1]" ? "[S2]" : "[S1]";
       assistantContent =
         testCase.category === "comparative"
           ? [
               "# Next.js vs Astro for Content-Heavy Websites",
               "",
               "## Executive Summary",
-              "Next.js App Router supports React Server Components, streaming SSR, and static route caching for hybrid web applications [S1]. By contrast, Astro ships zero JavaScript by default for content-heavy pages and hydrates interactive UI islands independently [S2].",
+              `Next.js App Router supports React Server Components, streaming SSR, and static route caching for hybrid web applications ${nextKey}. By contrast, Astro ships zero JavaScript by default for content-heavy pages and hydrates interactive UI islands independently ${astroKey}.`,
               "",
               "## Detailed Comparison",
-              "- Next.js focuses on React Server Components and streaming server rendering [S1].",
-              "- Astro prioritizes content-heavy websites with minimal client-side JavaScript via isolated UI islands [S2].",
+              `- Next.js focuses on React Server Components and streaming server rendering ${nextKey}.`,
+              `- Astro prioritizes content-heavy websites with minimal client-side JavaScript via isolated UI islands ${astroKey}.`,
             ].join("\n")
           : [
               "# Node.js Built-in SQLite Module and WAL Mode",
