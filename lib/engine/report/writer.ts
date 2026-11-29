@@ -145,6 +145,7 @@ export async function generateGroundedReport(params: {
       reportMarkdown: rawFallback,
       sources: params.sources,
       claims: params.claims,
+      evidence: params.evidence,
     });
     return {
       markdown: sanitizeMarkdown(validated.normalizedMarkdown),

@@ -28,6 +28,9 @@ export interface BenchmarkCase {
 
 export interface BenchmarkCaseMetrics {
   id: string;
+  controlKind: "positive_control" | "negative_or_offline_control";
+  expectedState: "COMPLETED" | "PARTIAL" | "FAILED";
+  matchedExpectation: boolean;
   category: BenchmarkCase["category"];
   terminalState: string;
   searchQueries: number;
@@ -49,6 +52,10 @@ export interface BenchmarkSuiteResult {
   cases: BenchmarkCaseMetrics[];
   summary: {
     totalCases: number;
+    positiveControlsPassed: number;
+    positiveControlsTotal: number;
+    negativeControlsPassed: number;
+    negativeControlsTotal: number;
     avgCrawlSuccessRate: number;
     avgCitationResolutionRate: number;
     totalContradictionsDetected: number;
