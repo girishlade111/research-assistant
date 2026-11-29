@@ -74,10 +74,11 @@ export function sanitizeAttachmentFilename(name: string): string {
 export function inspectImageHeaderDimensions(
   bytes: Uint8Array
 ): { width: number; height: number; format: "png" | "jpeg" } | null {
-  if (bytes.byteLength < 24) return null;
+  if (bytes.byteLength < 11) return null;
 
   // PNG signature: 89 50 4E 47 0D 0A 1A 0A, IHDR width/height at offsets 16..23
   if (
+    bytes.byteLength >= 24 &&
     bytes[0] === 0x89 &&
     bytes[1] === 0x50 &&
     bytes[2] === 0x4e &&

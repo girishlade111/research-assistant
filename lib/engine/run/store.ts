@@ -2,7 +2,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { getEngineEnvConfig } from "../config";
-import type { DailyCapChecker } from "../budget/tracker";
 import { applySchemaMigrations, getDbUserVersion, type SchemaMigration } from "./migrations";
 import { backupSqliteDatabaseFile } from "./backup";
 import type {
