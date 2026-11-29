@@ -4,6 +4,13 @@ import type { BudgetLimits, BudgetUsage, LLMResponse, SearchMode } from "../type
 export interface DailyCapChecker {
   getDailyUsage(dateKey: string): { llmCalls: number; crawlAttempts: number };
   incrementDailyUsage(dateKey: string, llmDelta: number, crawlDelta: number): void;
+  tryConsumeDailyQuota?: (
+    dateKey: string,
+    llmCap: number,
+    crawlCap: number,
+    llmDelta: number,
+    crawlDelta: number
+  ) => boolean;
 }
 
 export class ResearchBudgetManager {
@@ -117,9 +124,20 @@ export class ResearchBudgetManager {
       return false;
     }
     if (this.dailyCapChecker) {
-      const daily = this.dailyCapChecker.getDailyUsage(this.todayKey());
-      if (daily.crawlAttempts >= this.dailyCrawlCap) return false;
-      this.dailyCapChecker.incrementDailyUsage(this.todayKey(), 0, 1);
+      if (this.dailyCapChecker.tryConsumeDailyQuota) {
+        const ok = this.dailyCapChecker.tryConsumeDailyQuota(
+          this.todayKey(),
+          this.dailyLlmCap,
+          this.dailyCrawlCap,
+          0,
+          1
+        );
+        if (!ok) return false;
+      } else {
+        const daily = this.dailyCapChecker.getDailyUsage(this.todayKey());
+        if (daily.crawlAttempts >= this.dailyCrawlCap) return false;
+        this.dailyCapChecker.incrementDailyUsage(this.todayKey(), 0, 1);
+      }
     }
     this.crawlReserved += 1;
     return true;
@@ -151,11 +169,24 @@ export class ResearchBudgetManager {
       return { allowed: false, reason: "Estimated cost cap exhausted" };
     }
     if (this.dailyCapChecker) {
-      const daily = this.dailyCapChecker.getDailyUsage(this.todayKey());
-      if (daily.llmCalls >= this.dailyLlmCap) {
-        return { allowed: false, reason: "Global daily LLM call cap reached" };
+      if (this.dailyCapChecker.tryConsumeDailyQuota) {
+        const ok = this.dailyCapChecker.tryConsumeDailyQuota(
+          this.todayKey(),
+          this.dailyLlmCap,
+          this.dailyCrawlCap,
+          1,
+          0
+        );
+        if (!ok) {
+          return { allowed: false, reason: "Global daily LLM call cap reached" };
+        }
+      } else {
+        const daily = this.dailyCapChecker.getDailyUsage(this.todayKey());
+        if (daily.llmCalls >= this.dailyLlmCap) {
+          return { allowed: false, reason: "Global daily LLM call cap reached" };
+        }
+        this.dailyCapChecker.incrementDailyUsage(this.todayKey(), 1, 0);
       }
-      this.dailyCapChecker.incrementDailyUsage(this.todayKey(), 1, 0);
     }
     this.aiReserved += 1;
     return { allowed: true };
@@ -191,9 +222,20 @@ export class ResearchBudgetManager {
       return false;
     }
     if (this.dailyCapChecker) {
-      const daily = this.dailyCapChecker.getDailyUsage(this.todayKey());
-      if (daily.llmCalls >= this.dailyLlmCap) return false;
-      this.dailyCapChecker.incrementDailyUsage(this.todayKey(), 1, 0);
+      if (this.dailyCapChecker.tryConsumeDailyQuota) {
+        const ok = this.dailyCapChecker.tryConsumeDailyQuota(
+          this.todayKey(),
+          this.dailyLlmCap,
+          this.dailyCrawlCap,
+          1,
+          0
+        );
+        if (!ok) return false;
+      } else {
+        const daily = this.dailyCapChecker.getDailyUsage(this.todayKey());
+        if (daily.llmCalls >= this.dailyLlmCap) return false;
+        this.dailyCapChecker.incrementDailyUsage(this.todayKey(), 1, 0);
+      }
     }
     this.aiCalls += 1;
     this.retryAttempts += 1;

@@ -7,6 +7,47 @@ import { SqliteResearchRepository, setResearchRepositoryForTest } from "@/lib/en
 import { GET as getStream } from "@/app/api/research/[id]/stream/route";
 import type { ResearchRunRecord } from "@/lib/engine/types";
 
+function buildMinimalMultiPagePdf(pageCount: number): Uint8Array {
+  const objects: string[] = [];
+  const kidsRefs: string[] = [];
+  const pageText = "Authoritative specification telemetry and benchmark latency report content for verification.";
+
+  // 1: Catalog, 2: Pages, 3: Font
+  objects.push("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+  // placeholder for obj 2
+  objects.push("");
+  objects.push("3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n");
+
+  let nextObj = 4;
+  for (let p = 1; p <= pageCount; p++) {
+    const pageObjId = nextObj++;
+    const contentObjId = nextObj++;
+    kidsRefs.push(`${pageObjId} 0 R`);
+    const streamData = `BT /F1 12 Tf 72 720 Td (Page ${p}: ${pageText}) Tj ET`;
+    objects.push(
+      `${pageObjId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${contentObjId} 0 R >>\nendobj\n`
+    );
+    objects.push(
+      `${contentObjId} 0 obj\n<< /Length ${Buffer.byteLength(streamData, "ascii")} >>\nstream\n${streamData}\nendstream\nendobj\n`
+    );
+  }
+  objects[1] = `2 0 obj\n<< /Type /Pages /Kids [${kidsRefs.join(" ")}] /Count ${pageCount} >>\nendobj\n`;
+
+  let pdf = "%PDF-1.4\n";
+  const offsets: number[] = [0];
+  for (const obj of objects) {
+    offsets.push(Buffer.byteLength(pdf, "ascii"));
+    pdf += obj;
+  }
+  const xrefOffset = Buffer.byteLength(pdf, "ascii");
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i < offsets.length; i++) {
+    pdf += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
+  }
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
+  return Buffer.from(pdf, "ascii");
+}
+
 describe("Phase 0I & 0J: Context Budget, PDF Truncation Disclosure & SSE Streaming", () => {
   let repo: SqliteResearchRepository;
 
@@ -86,40 +127,21 @@ describe("Phase 0I & 0J: Context Budget, PDF Truncation Disclosure & SSE Streami
   });
 
   it("discloses PDF page truncation clearly when exceeding 40 pages", async () => {
-    const pdfLib = await import("pdfjs-dist/legacy/build/pdf.mjs");
-    // Build a valid minimal 1-page PDF buffer first, or spy on getDocument for 55-page PDF metadata
-    const fakePages = 55;
-    const spy = vi.spyOn(pdfLib, "getDocument").mockReturnValue({
-      promise: Promise.resolve({
-        numPages: fakePages,
-        getMetadata: async () => ({ info: { Title: "Long Spec" } }),
-        getPage: async (n: number) => ({
-          getTextContent: async () => ({
-            items: [{ str: `Page ${n} authoritative specification details and benchmark data.` }],
-          }),
-        }),
-        destroy: async () => {},
-      }),
-      destroy: async () => {},
-    } as unknown as ReturnType<typeof pdfLib.getDocument>);
-
-    try {
-      const res = await parsePdfBufferSafely({
-        buffer: Buffer.from("%PDF-1.4\n%mock\n"),
-        sourceId: "src-pdf",
-        requestedUrl: "https://example.org/long.pdf",
-        finalUrl: "https://example.org/long.pdf",
-        title: "Long Spec",
-      });
-      expect(res.truncated).toBe(true);
-      expect(res.totalPages).toBe(55);
-      expect(res.extractedPages).toBe(40);
-      expect(res.omittedPages).toBe(15);
-      expect(res.document.warnings[0]).toContain("pages 1-40 of 55");
-      expect(res.document.warnings[0]).toContain("pages 41-55");
-    } finally {
-      spy.mockRestore();
-    }
+    const pdfBuf = buildMinimalMultiPagePdf(45);
+    const res = await parsePdfBufferSafely({
+      buffer: pdfBuf,
+      sourceId: "src-pdf",
+      requestedUrl: "https://example.org/long.pdf",
+      finalUrl: "https://example.org/long.pdf",
+      title: "Long Spec",
+    });
+    expect(res.document.status).toBe("success");
+    expect(res.truncated).toBe(true);
+    expect(res.totalPages).toBe(45);
+    expect(res.extractedPages).toBe(40);
+    expect(res.omittedPages).toBe(5);
+    expect(res.document.warnings[0]).toContain("pages 1-40 of 45");
+    expect(res.document.warnings[0]).toContain("pages 41-45");
   });
 
   it("parses chunked SSE streams, multi-event chunks, partial boundaries, and deduplicates seq IDs", async () => {

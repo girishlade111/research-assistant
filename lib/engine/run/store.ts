@@ -2,6 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { getEngineEnvConfig } from "../config";
+import type { DailyCapChecker } from "../budget/tracker";
+import { applySchemaMigrations, getDbUserVersion, type SchemaMigration } from "./migrations";
+import { backupSqliteDatabaseFile } from "./backup";
 import type {
   BudgetUsage,
   ContradictionRecord,
@@ -83,7 +86,9 @@ export interface ResearchRepository extends DailyCapChecker {
   getBudgetUsage(researchId: string): BudgetUsage | null;
 
   purgeExpiredRuns(retentionDays: number): number;
-  checkHealth(): { healthy: boolean; path: string; error?: string };
+  getSchemaVersion(): number;
+  createBackup(destinationPath: string): { destinationPath: string; bytes: number; integrityOk: boolean };
+  checkHealth(): { healthy: boolean; path: string; schemaVersion?: number; error?: string };
   close(): void;
 }
 
@@ -313,7 +318,7 @@ export class SqliteResearchRepository implements ResearchRepository {
   private readonly db: DatabaseSync;
   private readonly dbPath: string;
 
-  constructor(dbPath?: string) {
+  constructor(dbPath?: string, customMigrations?: SchemaMigration[]) {
     const resolvedPath = dbPath ?? getEngineEnvConfig().databasePath;
     this.dbPath = resolvedPath;
     if (resolvedPath !== ":memory:") {
@@ -321,7 +326,12 @@ export class SqliteResearchRepository implements ResearchRepository {
       fs.mkdirSync(dir, { recursive: true });
     }
     this.db = new DatabaseSync(resolvedPath, { enableForeignKeys: true, timeout: 5000 });
-    this.db.exec(SCHEMA_SQL);
+    this.db.exec(`
+      PRAGMA journal_mode = WAL;
+      PRAGMA foreign_keys = ON;
+      PRAGMA busy_timeout = 5000;
+    `);
+    applySchemaMigrations(this.db, customMigrations);
   }
 
   private withTx<T>(fn: () => T): T {
@@ -896,6 +906,8 @@ export class SqliteResearchRepository implements ResearchRepository {
   }
 
   incrementDailyUsage(dateKey: string, llmDelta: number, crawlDelta: number): void {
+    const safeLlm = Math.max(0, Math.trunc(llmDelta));
+    const safeCrawl = Math.max(0, Math.trunc(crawlDelta));
     this.db
       .prepare(
         `INSERT INTO daily_usage (date_key, llm_calls, crawl_attempts)
@@ -904,25 +916,149 @@ export class SqliteResearchRepository implements ResearchRepository {
            llm_calls = daily_usage.llm_calls + excluded.llm_calls,
            crawl_attempts = daily_usage.crawl_attempts + excluded.crawl_attempts`
       )
-      .run(dateKey, llmDelta, crawlDelta);
+      .run(dateKey, safeLlm, safeCrawl);
+  }
+
+  tryConsumeDailyQuota(
+    dateKey: string,
+    llmCap: number,
+    crawlCap: number,
+    llmDelta: number,
+    crawlDelta: number
+  ): boolean {
+    const safeLlm = Math.max(0, Math.trunc(llmDelta));
+    const safeCrawl = Math.max(0, Math.trunc(crawlDelta));
+    return this.withTx(() => {
+      this.db
+        .prepare(
+          `INSERT OR IGNORE INTO daily_usage (date_key, llm_calls, crawl_attempts)
+           VALUES (?, 0, 0)`
+        )
+        .run(dateKey);
+
+      const res = this.db
+        .prepare(
+          `UPDATE daily_usage
+           SET llm_calls = llm_calls + ?,
+               crawl_attempts = crawl_attempts + ?
+           WHERE date_key = ?
+             AND (llm_calls + ?) <= ?
+             AND (crawl_attempts + ?) <= ?`
+        )
+        .run(safeLlm, safeCrawl, dateKey, safeLlm, llmCap, safeCrawl, crawlCap);
+
+      return Number(res.changes) > 0;
+    });
+  }
+
+  checkAndIncrementRateLimit(
+    key: string,
+    nowMs: number,
+    windowMs: number,
+    maxRequests: number,
+    lockoutMs: number = 0
+  ): { allowed: boolean; count: number; retryAfterMs: number } {
+    return this.withTx(() => {
+      const row = this.db
+        .prepare("SELECT window_start, count, lockout_until FROM rate_limits WHERE key = ?")
+        .get(key) as { window_start: number; count: number; lockout_until: number } | undefined;
+
+      if (row && row.lockout_until > nowMs) {
+        return {
+          allowed: false,
+          count: row.count,
+          retryAfterMs: row.lockout_until - nowMs,
+        };
+      }
+
+      if (!row || row.window_start + windowMs <= nowMs) {
+        this.db
+          .prepare(
+            `INSERT INTO rate_limits (key, window_start, count, lockout_until)
+             VALUES (?, ?, 1, 0)
+             ON CONFLICT(key) DO UPDATE SET window_start = excluded.window_start, count = 1, lockout_until = 0`
+          )
+          .run(key, nowMs);
+        return { allowed: true, count: 1, retryAfterMs: 0 };
+      }
+
+      if (row.count >= maxRequests) {
+        const nextLockout = lockoutMs > 0 ? nowMs + lockoutMs : row.lockout_until;
+        if (lockoutMs > 0) {
+          this.db
+            .prepare("UPDATE rate_limits SET lockout_until = ? WHERE key = ?")
+            .run(nextLockout, key);
+        }
+        return {
+          allowed: false,
+          count: row.count,
+          retryAfterMs: Math.max(1000, Math.max(nextLockout, row.window_start + windowMs) - nowMs),
+        };
+      }
+
+      const nextCount = row.count + 1;
+      this.db
+        .prepare("UPDATE rate_limits SET count = ? WHERE key = ?")
+        .run(nextCount, key);
+      return { allowed: true, count: nextCount, retryAfterMs: 0 };
+    });
   }
 
   purgeExpiredRuns(retentionDays: number): number {
+    if (retentionDays <= 0) return 0;
     const cutoff = new Date(Date.now() - retentionDays * 24 * 60 * 60 * 1000).toISOString();
-    const res = this.db
+    const expired = this.db
       .prepare(
-        `DELETE FROM research_runs
+        `SELECT * FROM research_runs
          WHERE created_at < ?
            AND state IN ('COMPLETED', 'PARTIAL', 'FAILED', 'CANCELLED')`
       )
-      .run(cutoff);
-    return Number(res.changes);
+      .all(cutoff)
+      .map(mapRunRow);
+
+    let deleted = 0;
+    const deleteStmt = this.db.prepare("DELETE FROM research_runs WHERE id = ?");
+
+    for (const run of expired) {
+      if (this.dbPath !== ":memory:") {
+        try {
+          const archiveDir = path.join(path.dirname(path.resolve(this.dbPath)), "archive");
+          fs.mkdirSync(archiveDir, { recursive: true });
+          const archiveFile = path.join(archiveDir, `${run.id}.json`);
+          const snapshot = {
+            archivedAt: new Date().toISOString(),
+            run,
+            plan: this.getPlan(run.id),
+            sources: this.getSources(run.id),
+            evidence: this.getEvidenceList(run.id),
+            report: this.getReport(run.id),
+            budgetUsage: this.getBudgetUsage(run.id),
+          };
+          fs.writeFileSync(archiveFile, JSON.stringify(snapshot, null, 2), "utf8");
+        } catch {
+          // Never delete a run if archiving failed
+          continue;
+        }
+      }
+      const res = deleteStmt.run(run.id);
+      deleted += Number(res.changes);
+    }
+
+    return deleted;
   }
 
-  checkHealth(): { healthy: boolean; path: string; error?: string } {
+  getSchemaVersion(): number {
+    return getDbUserVersion(this.db);
+  }
+
+  createBackup(destinationPath: string): { destinationPath: string; bytes: number; integrityOk: boolean } {
+    return backupSqliteDatabaseFile(this.db, destinationPath);
+  }
+
+  checkHealth(): { healthy: boolean; path: string; schemaVersion?: number; error?: string } {
     try {
       this.db.prepare("SELECT 1 AS ok").get();
-      return { healthy: true, path: this.dbPath };
+      return { healthy: true, path: this.dbPath, schemaVersion: this.getSchemaVersion() };
     } catch (err) {
       return {
         healthy: false,

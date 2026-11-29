@@ -401,7 +401,7 @@ describe("Phase 0H: Adversarial Citation & Verification Regression Suite (30 cas
 
   it("18. collapses repeated syndicated source so independentSourceCount stays 1", () => {
     const article =
-      "Benchmark Alpha achieved 42 ms p95 latency at 10% CPU overhead and cost $5 million USD per year across multi-region deployments with zero packet drop.";
+      "Benchmark Alpha achieved 42 ms p95 latency at 10% CPU overhead and cost $5 million USD per year across multi-region production clusters with continuous automated telemetry and zero packet drop under load.";
     const d1 = makeDoc("d1", "s1", article, "origin.example.com");
     const d2 = makeDoc("d2", "s2", `${article} Republished by syndicate.`, "mirror.example.net");
     const ev1: Evidence = {
