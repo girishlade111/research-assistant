@@ -176,6 +176,58 @@ async function main() {
       await page.reload({ waitUntil: "domcontentloaded" });
       await page.getByText(/Compare single-agent step-by-step execution/i).first().waitFor({ timeout: 10000 });
 
+      // Trigger persisted history selection so response & export controls are active, then test real .md & .pdf exports
+      await page.getByText(/Compare single-agent step-by-step execution/i).first().click();
+      await page.getByRole("button", { name: "Export response" }).waitFor({ timeout: 8000 });
+
+      await page.getByRole("button", { name: "Export response" }).click();
+      const [mdDownload] = await Promise.all([
+        page.waitForEvent("download"),
+        page.getByRole("menuitem", { name: "Markdown (.md)" }).click(),
+      ]);
+      const mdPath = path.join(tmpDir, mdDownload.suggestedFilename() || "report.md");
+      await mdDownload.saveAs(mdPath);
+      const mdText = fs.readFileSync(mdPath, "utf8");
+      if (!mdText.includes("Next.js App Router Documentation") || !mdText.includes("https://nextjs.org/docs/app")) {
+        throw new Error("Exported Markdown file did not contain expected sources and URLs");
+      }
+
+      await page.getByRole("button", { name: "Export response" }).click();
+      const [pdfDownload] = await Promise.all([
+        page.waitForEvent("download"),
+        page.getByRole("menuitem", { name: "PDF (.pdf)" }).click(),
+      ]);
+      const pdfPath = path.join(tmpDir, pdfDownload.suggestedFilename() || "report.pdf");
+      await pdfDownload.saveAs(pdfPath);
+      const pdfBytes = fs.readFileSync(pdfPath);
+      if (!pdfBytes.subarray(0, 5).toString("latin1").startsWith("%PDF-")) {
+        throw new Error("Exported PDF does not begin with %PDF- signature");
+      }
+
+      // Inspect generated PDF contents with pdfjs-dist to verify text, citations, and source URL
+      const pdfjsWorkerPath = path.join(process.cwd(), "node_modules", "pdfjs-dist", "legacy", "build", "pdf.worker.mjs");
+      const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+      pdfjs.GlobalWorkerOptions.workerSrc = pathToFileURL(pdfjsWorkerPath).href;
+      const pdfDoc = await pdfjs.getDocument({
+        data: new Uint8Array(pdfBytes),
+        isEvalSupported: false,
+        useSystemFonts: false,
+        disableFontFace: true,
+      }).promise;
+      let extractedPdfText = "";
+      for (let p = 1; p <= pdfDoc.numPages; p++) {
+        const pg = await pdfDoc.getPage(p);
+        const content = await pg.getTextContent();
+        extractedPdfText += content.items.map((item) => item.str || "").join(" ") + "\n";
+      }
+      await pdfDoc.destroy();
+      if (
+        !extractedPdfText.includes("RESEARCH REPORT") ||
+        !extractedPdfText.includes("https://nextjs.org/docs/app")
+      ) {
+        throw new Error("Parsed exported PDF missing header or source URL");
+      }
+
       // Legal pages check
       await page.goto(`${BASE_URL}/privacy-policy`, { waitUntil: "domcontentloaded" });
       await page.goto(`${BASE_URL}/about-us`, { waitUntil: "domcontentloaded" });

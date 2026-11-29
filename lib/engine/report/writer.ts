@@ -255,6 +255,7 @@ export async function generateGroundedReport(params: {
     reportMarkdown: deterministic,
     sources: params.sources,
     claims: params.claims,
+    evidence: params.evidence,
   });
 
   return {

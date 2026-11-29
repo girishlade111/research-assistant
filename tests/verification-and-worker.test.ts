@@ -10,7 +10,7 @@ import { computeDocumentShingleSimilarity, buildDocumentIndependenceGroups } fro
 import { detectContradictions } from "@/lib/engine/verify/contradictions";
 import { deterministicIntent } from "@/lib/engine/research/intent";
 import { buildDeterministicFallbackPlan } from "@/lib/engine/research/planner";
-import type { CrawledDocument, ResearchSource } from "@/lib/engine/types";
+import type { CrawledDocument, ResearchClaim, ResearchSource } from "@/lib/engine/types";
 
 describe("Verification Hardening, Budget Boundaries, Worker Fencing & SQLite Persistence", () => {
   it("enforces model-call cap across internal retry HTTP attempts", () => {
@@ -247,5 +247,77 @@ describe("Verification Hardening, Budget Boundaries, Worker Fencing & SQLite Per
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it("flags unrelated real citations and uncited quantitative assertions to prevent false COMPLETED", () => {
+    const sources: ResearchSource[] = [
+      {
+        id: "src-1",
+        citationKey: "S1",
+        title: "Node.js SQLite Docs",
+        snippet: "DatabaseSync provides synchronous SQLite access.",
+        url: "https://nodejs.org/docs/latest/api/sqlite.html",
+        canonicalUrl: "https://nodejs.org/docs/latest/api/sqlite.html",
+        domain: "nodejs.org",
+      },
+    ];
+    const claims: ResearchClaim[] = [
+      {
+        id: "c1",
+        text: "Node.js SQLite provides synchronous DatabaseSync APIs.",
+        researchQuestionId: "q1",
+        supportingEvidenceIds: ["e1"],
+        contradictingEvidenceIds: [],
+        sourceIds: ["src-1"],
+        independentSourceCount: 1,
+        verificationStatus: "supported",
+        contested: false,
+      },
+    ];
+
+    // Case A: Real citation [S1] attached to unrelated assertion about Kubernetes pods
+    const unrelated = validateAndNormalizeReportCitations({
+      reportMarkdown: "Kubernetes autoscaling deploys 42 replica containers across clusters [S1].",
+      sources,
+      claims,
+    });
+    expect(unrelated.validation.reportClaims?.[0].validationStatus).toBe("unverified");
+
+    const intent = deterministicIntent({
+      query: "Node.js SQLite DatabaseSync API",
+      workflowMode: "research",
+      mode: "deep",
+      hasFiles: false,
+      webSearchEnabled: true,
+    });
+    const gateA = runReportQualityGate({
+      reportMarkdown: "Node.js SQLite autoscaling: " + unrelated.normalizedMarkdown,
+      intent,
+      plan: buildDeterministicFallbackPlan(intent, new ResearchBudgetManager("deep").limits),
+      sources,
+      evidence: [],
+      claims,
+      contradictions: [],
+      citationValidation: unrelated.validation,
+      isDegradedSearch: false,
+    });
+    expect(gateA.status).toBe("PARTIAL");
+
+    // Case B: Uncited quantitative claim while sources exist
+    const uncited = validateAndNormalizeReportCitations({
+      reportMarkdown: "Throughput reaches 9999 ms under normal desktop workloads.",
+      sources,
+      claims,
+    });
+    expect(uncited.validation.uncitedClaimCount).toBeGreaterThanOrEqual(1);
+    expect(uncited.validation.reportClaims?.[0].validationStatus).toBe("unverified");
+  });
+
+  it("achieves legitimate COMPLETED state on positive-control benchmark cases and PARTIAL on negative controls", async () => {
+    const { runControlledBenchmarkSuite } = await import("@/lib/engine/benchmark/harness");
+    const suite = await runControlledBenchmarkSuite();
+    expect(suite.summary.positiveControlsTotal).toBe(2);
+    expect(suite.summary.positiveControlsPassed).toBe(2);
+    expect(suite.summary.negativeControlsPassed).toBe(suite.summary.negativeControlsTotal);
   });
 });
