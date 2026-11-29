@@ -26,10 +26,10 @@ export function backupSqliteDatabaseFile(
   sourceDb: DatabaseSync,
   destinationPath: string
 ): { destinationPath: string; bytes: number; integrityOk: boolean } {
-  const resolvedDest = path.resolve(destinationPath);
-  fs.mkdirSync(path.dirname(resolvedDest), { recursive: true });
-  if (fs.existsSync(resolvedDest)) {
-    fs.unlinkSync(resolvedDest);
+  const resolvedDest = path.resolve(/*turbopackIgnore: true*/ destinationPath);
+  fs.mkdirSync(path.dirname(/*turbopackIgnore: true*/ resolvedDest), { recursive: true });
+  if (fs.existsSync(/*turbopackIgnore: true*/ resolvedDest)) {
+    fs.unlinkSync(/*turbopackIgnore: true*/ resolvedDest);
   }
 
   sourceDb.exec("PRAGMA wal_checkpoint(TRUNCATE)");
@@ -44,7 +44,7 @@ export function backupSqliteDatabaseFile(
     );
   }
 
-  const stat = fs.statSync(resolvedDest);
+  const stat = fs.statSync(/*turbopackIgnore: true*/ resolvedDest);
   return {
     destinationPath: resolvedDest,
     bytes: stat.size,
@@ -60,10 +60,10 @@ export function restoreSqliteDatabaseFile(
   backupPath: string,
   targetPath: string
 ): { targetPath: string; bytes: number } {
-  const resolvedBackup = path.resolve(backupPath);
-  const resolvedTarget = path.resolve(targetPath);
+  const resolvedBackup = path.resolve(/*turbopackIgnore: true*/ backupPath);
+  const resolvedTarget = path.resolve(/*turbopackIgnore: true*/ targetPath);
 
-  if (!fs.existsSync(resolvedBackup)) {
+  if (!fs.existsSync(/*turbopackIgnore: true*/ resolvedBackup)) {
     throw new ResearchError(`Backup file not found: ${resolvedBackup}`, "invalid_request", {
       retryable: false,
     });
@@ -78,9 +78,9 @@ export function restoreSqliteDatabaseFile(
     );
   }
 
-  fs.mkdirSync(path.dirname(resolvedTarget), { recursive: true });
+  fs.mkdirSync(path.dirname(/*turbopackIgnore: true*/ resolvedTarget), { recursive: true });
   const tempDest = `${resolvedTarget}.restore-${Date.now()}.tmp`;
-  if (fs.existsSync(tempDest)) fs.unlinkSync(tempDest);
+  if (fs.existsSync(/*turbopackIgnore: true*/ tempDest)) fs.unlinkSync(/*turbopackIgnore: true*/ tempDest);
 
   const src = new DatabaseSync(resolvedBackup, { readOnly: true });
   try {
@@ -91,13 +91,13 @@ export function restoreSqliteDatabaseFile(
 
   for (const suffix of ["-wal", "-shm"]) {
     const sidecar = `${resolvedTarget}${suffix}`;
-    if (fs.existsSync(sidecar)) {
-      fs.unlinkSync(sidecar);
+    if (fs.existsSync(/*turbopackIgnore: true*/ sidecar)) {
+      fs.unlinkSync(/*turbopackIgnore: true*/ sidecar);
     }
   }
 
-  fs.renameSync(tempDest, resolvedTarget);
-  const stat = fs.statSync(resolvedTarget);
+  fs.renameSync(/*turbopackIgnore: true*/ tempDest, /*turbopackIgnore: true*/ resolvedTarget);
+  const stat = fs.statSync(/*turbopackIgnore: true*/ resolvedTarget);
   return {
     targetPath: resolvedTarget,
     bytes: stat.size,
