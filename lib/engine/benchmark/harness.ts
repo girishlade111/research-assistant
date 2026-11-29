@@ -35,6 +35,7 @@ export interface BenchmarkCaseMetrics {
   matchedExpectation: boolean;
   partialReason?: string;
   qualityNotes?: string[];
+  unverifiedReportClaims?: Array<{ reportSectionId: string; claimId: string; citationIds: string[]; validationReason: string }>;
   category: BenchmarkCase["category"];
   terminalState: string;
   searchQueries: number;
@@ -528,6 +529,14 @@ export async function runControlledBenchmarkSuite(
         matchedExpectation: terminalState === expectedState,
         partialReason: result.metadata.partialReason,
         qualityNotes: result.metadata.qualityNotes,
+        unverifiedReportClaims: result.metadata.citationValidation?.reportClaims
+          ?.filter((rc) => rc.validationStatus === "unverified" || rc.validationStatus === "removed")
+          .map((rc) => ({
+            reportSectionId: rc.reportSectionId,
+            claimId: rc.claimId,
+            citationIds: rc.citationIds,
+            validationReason: rc.validationReason,
+          })),
         category: testCase.category,
         terminalState,
         searchQueries: budget?.searchQueries ?? 0,
