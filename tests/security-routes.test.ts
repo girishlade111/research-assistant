@@ -230,4 +230,79 @@ describe("Phase 0N: Route Enumeration, Proxy Default-Deny, CSRF & Persistent Rat
     expect(String(nested.snippet)).toMatch(/REDACTED_CONTENT/);
     expect(nested.apiCredential).toBe("[REDACTED]");
   });
+
+  it("supports safe cursor pagination and rejects malformed cursors on GET /api/research/history", async () => {
+    const repo = new SqliteResearchRepository(":memory:");
+    setResearchRepositoryForTest(repo);
+    const prevSecret = process.env.RESEARCH_ACCESS_SECRET;
+    process.env.RESEARCH_ACCESS_SECRET = "test-secret-for-history-pagination";
+
+    try {
+      const { authenticateRequest } = await import("@/lib/engine/security/access");
+      const { GET } = await import("@/app/api/research/history/route");
+      const secret = process.env.RESEARCH_ACCESS_SECRET!;
+      const authHeaders = {
+        host: "app.example.com",
+        authorization: `Bearer ${secret}`,
+      };
+      const ctx = authenticateRequest(
+        new Request("https://app.example.com/api/research/history", { headers: authHeaders })
+      );
+
+      for (let i = 1; i <= 3; i++) {
+        repo.createRun({
+          id: `run_${i}`,
+          sessionId: ctx.sessionId,
+          query: `Query ${i}`,
+          workflowMode: "research",
+          mode: "deep",
+          selectedModel: "auto",
+          webSearchEnabled: true,
+          state: "COMPLETED",
+          cancelRequested: false,
+          createdAt: `2026-11-29T0${i}:00:00.000Z`,
+          updatedAt: `2026-11-29T0${i}:00:00.000Z`,
+        });
+      }
+
+      const page1Res = await GET(
+        new Request("https://app.example.com/api/research/history?limit=2", {
+          headers: authHeaders,
+        })
+      );
+      expect(page1Res.status).toBe(200);
+      const page1 = (await page1Res.json()) as {
+        runs: Array<{ id: string }>;
+        nextCursor: string | null;
+      };
+      expect(page1.runs.map((r) => r.id)).toEqual(["run_3", "run_2"]);
+      expect(page1.nextCursor).toBeTruthy();
+
+      const page2Res = await GET(
+        new Request(
+          `https://app.example.com/api/research/history?limit=2&cursor=${encodeURIComponent(page1.nextCursor!)}`,
+          { headers: authHeaders }
+        )
+      );
+      expect(page2Res.status).toBe(200);
+      const page2 = (await page2Res.json()) as {
+        runs: Array<{ id: string }>;
+        nextCursor: string | null;
+      };
+      expect(page2.runs.map((r) => r.id)).toEqual(["run_1"]);
+      expect(page2.nextCursor).toBeNull();
+
+      const badCursorRes = await GET(
+        new Request("https://app.example.com/api/research/history?cursor=not-valid-base64!", {
+          headers: authHeaders,
+        })
+      );
+      expect(badCursorRes.status).toBe(400);
+    } finally {
+      setResearchRepositoryForTest(null);
+      repo.close();
+      if (prevSecret === undefined) delete process.env.RESEARCH_ACCESS_SECRET;
+      else process.env.RESEARCH_ACCESS_SECRET = prevSecret;
+    }
+  });
 });

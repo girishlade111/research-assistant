@@ -191,7 +191,7 @@ async function main() {
 
       // Model Selector check
       await page.getByRole("button", { name: /ResAgent Auto/i }).click();
-      await page.getByText("Llama 3.3 70B (Free)").waitFor();
+      await page.getByText("Free Models Router").waitFor();
       await page.keyboard.press("Escape");
 
       // Web Search toggle check

@@ -325,8 +325,9 @@ async function parseWord(file: File): Promise<string> {
 async function parseCSV(file: File): Promise<string> {
   const PapaModule = await import("papaparse");
   const Papa = PapaModule.default || PapaModule;
+  const csvText = await file.text();
   return new Promise((resolve, reject) => {
-    Papa.parse(file, {
+    Papa.parse(csvText, {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       complete: (results: any) => {
         const rows = results.data as string[][];

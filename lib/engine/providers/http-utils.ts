@@ -71,10 +71,18 @@ export async function readSafeErrorSnippet(res: Response): Promise<string> {
     const raw = await res.text();
     if (!raw) return "";
     try {
-      const json = JSON.parse(raw) as { error?: { message?: string } | string; message?: string };
+      const json = JSON.parse(raw) as {
+        error?: { message?: string; metadata?: { raw?: string } } | string;
+        message?: string;
+      };
       if (typeof json.error === "string") return json.error.slice(0, 300);
-      if (json.error && typeof json.error === "object" && typeof json.error.message === "string") {
-        return json.error.message.slice(0, 300);
+      if (json.error && typeof json.error === "object") {
+        const metaRaw = typeof json.error.metadata?.raw === "string" ? json.error.metadata.raw : "";
+        const msg = typeof json.error.message === "string" ? json.error.message : "";
+        if (metaRaw && (!msg || msg.toLowerCase() === "provider returned error")) {
+          return metaRaw.slice(0, 300);
+        }
+        if (msg) return msg.slice(0, 300);
       }
       if (typeof json.message === "string") return json.message.slice(0, 300);
     } catch {
@@ -314,6 +322,8 @@ export async function consumeProviderSSEStream(params: {
   let fullContent = "";
   let buffer = "";
   let sawDone = false;
+  let resolvedModel = options.model;
+  let reportedCostUsd: number | null = null;
   let reportedUsage: { prompt_tokens: number; completion_tokens: number; total_tokens: number } | null = null;
 
   try {
@@ -343,6 +353,10 @@ export async function consumeProviderSSEStream(params: {
           continue;
         }
 
+        if (typeof parsed.model === "string" && parsed.model.trim().length > 0) {
+          resolvedModel = parsed.model.trim();
+        }
+
         if (parsed.error) {
           const errObj = parsed.error as { message?: string; code?: number };
           const msg =
@@ -351,14 +365,14 @@ export async function consumeProviderSSEStream(params: {
               : errObj.message ?? "Provider stream error";
           throw classifyProviderHttpError({
             provider,
-            model: options.model,
+            model: resolvedModel,
             status: typeof errObj.code === "number" ? errObj.code : 502,
             bodyText: msg,
           });
         }
 
         const usage = parsed.usage as
-          | { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number }
+          | { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number; cost?: number }
           | undefined;
         if (usage && typeof usage.total_tokens === "number") {
           reportedUsage = {
@@ -366,6 +380,9 @@ export async function consumeProviderSSEStream(params: {
             completion_tokens: usage.completion_tokens ?? 0,
             total_tokens: usage.total_tokens,
           };
+          if (typeof usage.cost === "number") {
+            reportedCostUsd = usage.cost;
+          }
         }
 
         const choices = parsed.choices as Array<{ delta?: { content?: string } }> | undefined;
@@ -381,14 +398,16 @@ export async function consumeProviderSSEStream(params: {
     reader.releaseLock();
   }
 
-  if (!sawDone && fullContent.length === 0) {
+  if (fullContent.trim().length === 0) {
     throw new ResearchError(
-      `${provider} stream ended without output or completion marker`,
-      "provider_unavailable",
+      sawDone
+        ? `${provider} stream completed with empty text content`
+        : `${provider} stream ended without output or completion marker`,
+      sawDone ? "invalid_model_response" : "provider_unavailable",
       {
         provider,
-        providerCode: "STREAM_INTERRUPTED",
-        model: options.model,
+        providerCode: sawDone ? "INVALID_PROVIDER_RESPONSE" : "STREAM_INTERRUPTED",
+        model: resolvedModel,
         retryable: true,
       }
     );
@@ -407,10 +426,10 @@ export async function consumeProviderSSEStream(params: {
 
   return {
     content: fullContent,
-    model_used: options.model,
+    model_used: resolvedModel,
     provider,
     durationMs: Date.now() - startedAt,
-    estimatedCostUsd: computeModelCostUsd(options.model, promptTokens, completionTokens),
+    estimatedCostUsd: reportedCostUsd ?? computeModelCostUsd(resolvedModel, promptTokens, completionTokens),
     usage: {
       prompt_tokens: promptTokens,
       completion_tokens: completionTokens,

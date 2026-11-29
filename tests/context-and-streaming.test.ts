@@ -69,12 +69,12 @@ describe("Phase 0I & 0J: Context Budget, PDF Truncation Disclosure & SSE Streami
         { fileName: "spec.md", fileType: "text/markdown", content: "Beta metric is 20 ms." },
       ],
       query: "Compare metrics",
-      modelId: "meta-llama/llama-3.3-70b-instruct:free",
+      modelId: "openrouter/free",
     });
 
     expect(res.sourceCount).toBe(2);
     expect(res.budgetReport.truncated).toBe(false);
-    expect(res.budgetReport.modelContextWindow).toBe(131072);
+    expect(res.budgetReport.modelContextWindow).toBe(200000);
     expect(res.budgetReport.omittedChars).toBe(0);
   });
 

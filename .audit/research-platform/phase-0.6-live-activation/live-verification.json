@@ -1,0 +1,91 @@
+{
+  "phase": "0.6-live-activation",
+  "timestamp": "2026-11-29T16:33:00Z",
+  "git": {
+    "branch": "master",
+    "startingHead": "2d6df72d522400186b1a5099a83a8b223ad704cb",
+    "endingHead": "2d6df72d522400186b1a5099a83a8b223ad704cb",
+    "autoCommits": false,
+    "pushed": false
+  },
+  "authorizations": {
+    "approvalA_openrouter": "APPROVED (<=25 synthetic zero-priced requests, $0.00)",
+    "approvalB_dockerDesktop": "DECLINED",
+    "approvalC_windowsWslChanges": "DECLINED",
+    "approvalD_publicSearchCrawlAcademic": "APPROVED"
+  },
+  "tracks": {
+    "trackA_providerAndChat": "COMPLETE",
+    "trackB_infraAndDeepResearch": "BLOCKED"
+  },
+  "openrouter": {
+    "status": "PASS_LIVE",
+    "catalogModelsTotal": 475,
+    "strictlyZeroPricedModels": 13,
+    "allowPaidModelFallback": false,
+    "smokeTest": {
+      "requestedModel": "baidu/ernie-5.5-flash-preview:free",
+      "returnedModel": "baidu/ernie-5.5-flash-preview:free",
+      "httpStatus": 200,
+      "latencyMs": 3642,
+      "usage": { "prompt_tokens": 33, "completion_tokens": 119, "total_tokens": 152, "reasoning_tokens": 79 },
+      "costUsd": 0
+    },
+    "autoRouterCheck": {
+      "requestedModel": "openrouter/free",
+      "returnedModel": "recursive/flint-v1.0:free",
+      "httpStatus": 200,
+      "ttfbMs": 3872,
+      "totalLatencyMs": 4548,
+      "usage": { "prompt_tokens": 10, "completion_tokens": 157, "total_tokens": 167, "reasoning_tokens": 141 },
+      "costUsd": 0
+    }
+  },
+  "normalChatAndPlanningBrowser": {
+    "status": "PASS_LIVE",
+    "worksWithoutDocker": true,
+    "operatorAuth": "PASSED",
+    "modelSelected": "baidu/ernie-5.5-flash-preview:free",
+    "searchToggledOff": true,
+    "chatTurn1Rendered": true,
+    "followUpContextPreserved": true,
+    "historyRestoredOnRefresh": true,
+    "stopGeneration": "CLICKED_STOP",
+    "planningModeRefinement": true,
+    "deepResearchRunsTriggeredDuringPlanning": 0,
+    "errorAlertRendered": true,
+    "pageErrors": 0,
+    "cspViolations": 0
+  },
+  "academicSearch": {
+    "status": "PASS_LIVE",
+    "arxiv": { "status": "PASS_LIVE", "httpStatus": 200, "entries": 2 },
+    "crossref": { "status": "PASS_LIVE", "httpStatus": 200, "count": 2 },
+    "openalex": { "status": "PASS_LIVE", "httpStatus": 200, "count": 2 }
+  },
+  "infrastructure": {
+    "docker": "NOT_INSTALLED",
+    "searxng": "BLOCKED",
+    "crawl4ai": "BLOCKED",
+    "squid": "BLOCKED",
+    "liveDeepResearch": "BLOCKED"
+  },
+  "hostResources": {
+    "os": "Microsoft Windows 11 Home Insider Preview Single Language Build 26340",
+    "totalRamGb": 7.84,
+    "freeRamMbBefore": 638.5,
+    "freeRamMbAfter": 728.7,
+    "freeDiskGb": 99.32,
+    "node": "v26.4.0"
+  },
+  "regressionGates": {
+    "typecheck": "PASS_STATIC",
+    "lint": "PASS_STATIC",
+    "unitAndIntegrationTests": { "status": "PASS_MOCKED", "files": 21, "tests": 122 },
+    "productionBuild": "PASS_STATIC",
+    "diagnose": "PASS_LIVE",
+    "diagnoseStrictChat": "PASS_LIVE",
+    "mockedBrowserE2E": "PASS_MOCKED",
+    "userDbPreserved": { "schemaVersion": 2, "runs": 1, "events": 60 }
+  }
+}

@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { SqliteResearchRepository, setResearchRepositoryForTest } from "@/lib/engine/run/store";
 import {
   assertCrawlerEgressPolicy,
   isUnsafeIpAddress,
@@ -17,8 +18,17 @@ import {
 } from "@/lib/engine/security/prompt-defense";
 
 describe("Security: SSRF, Access Control, Rate Limit & Prompt Injection", () => {
+  let repo: SqliteResearchRepository;
+
   beforeEach(() => {
+    repo = new SqliteResearchRepository(":memory:");
+    setResearchRepositoryForTest(repo);
     resetRateLimitBucketsForTest();
+  });
+
+  afterEach(() => {
+    setResearchRepositoryForTest(null);
+    repo.close();
   });
 
   it("rejects private, loopback, metadata, multicast, and IPv6-mapped internal IPs", () => {

@@ -34,6 +34,10 @@ export interface ResearchRepository extends DailyCapChecker {
   getRun(researchId: string): ResearchRunRecord | null;
   findRunByIdempotencyKey(sessionId: string, key: string): ResearchRunRecord | null;
   listRunsBySession(sessionId: string, limit?: number): ResearchRunRecord[];
+  listRunsBySessionPage(
+    sessionId: string,
+    options?: { limit?: number; cursor?: string }
+  ): { runs: ResearchRunRecord[]; nextCursor: string | null };
   updateRunState(
     researchId: string,
     state: ResearchState,
@@ -198,10 +202,71 @@ export class SqliteResearchRepository implements ResearchRepository {
   listRunsBySession(sessionId: string, limit: number = 50): ResearchRunRecord[] {
     const rows = this.db
       .prepare(
-        "SELECT * FROM research_runs WHERE session_id = ? ORDER BY created_at DESC LIMIT ?"
+        "SELECT * FROM research_runs WHERE session_id = ? ORDER BY created_at DESC, id DESC LIMIT ?"
       )
       .all(sessionId, Math.max(1, Math.min(200, limit)));
     return rows.map(mapRunRow);
+  }
+
+  listRunsBySessionPage(
+    sessionId: string,
+    options?: { limit?: number; cursor?: string }
+  ): { runs: ResearchRunRecord[]; nextCursor: string | null } {
+    const safeLimit = Math.max(1, Math.min(100, options?.limit ?? 30));
+    let cursorCreatedAt: string | null = null;
+    let cursorId: string | null = null;
+
+    if (options?.cursor) {
+      let decoded: { createdAt?: unknown; id?: unknown };
+      try {
+        const raw = Buffer.from(options.cursor, "base64url").toString("utf8");
+        decoded = JSON.parse(raw) as { createdAt?: unknown; id?: unknown };
+      } catch {
+        throw new Error("INVALID_HISTORY_CURSOR");
+      }
+      if (
+        typeof decoded?.createdAt !== "string" ||
+        typeof decoded?.id !== "string" ||
+        !decoded.createdAt ||
+        !decoded.id
+      ) {
+        throw new Error("INVALID_HISTORY_CURSOR");
+      }
+      cursorCreatedAt = decoded.createdAt;
+      cursorId = decoded.id;
+    }
+
+    const rows = cursorCreatedAt && cursorId
+      ? this.db
+          .prepare(
+            `SELECT * FROM research_runs
+             WHERE session_id = ?
+               AND (created_at < ? OR (created_at = ? AND id < ?))
+             ORDER BY created_at DESC, id DESC
+             LIMIT ?`
+          )
+          .all(sessionId, cursorCreatedAt, cursorCreatedAt, cursorId, safeLimit + 1)
+      : this.db
+          .prepare(
+            `SELECT * FROM research_runs
+             WHERE session_id = ?
+             ORDER BY created_at DESC, id DESC
+             LIMIT ?`
+          )
+          .all(sessionId, safeLimit + 1);
+
+    const mapped = rows.map(mapRunRow);
+    const hasMore = mapped.length > safeLimit;
+    const runs = hasMore ? mapped.slice(0, safeLimit) : mapped;
+    const tail = runs[runs.length - 1];
+    const nextCursor =
+      hasMore && tail
+        ? Buffer.from(JSON.stringify({ createdAt: tail.createdAt, id: tail.id }), "utf8").toString(
+            "base64url"
+          )
+        : null;
+
+    return { runs, nextCursor };
   }
 
   updateRunState(

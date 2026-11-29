@@ -1,0 +1,66 @@
+{
+  "phase": "0.6-live-activation",
+  "resolvedInPhase06": [
+    {
+      "id": "BUG-035",
+      "title": "History endpoint unpaginated",
+      "severity": "LOW",
+      "status": "resolved",
+      "verification": "PASS_MOCKED",
+      "files": ["lib/engine/run/store.ts", "app/api/research/history/route.ts", "tests/security-routes.test.ts"]
+    },
+    {
+      "id": "NEW-006",
+      "title": "Stale OpenRouter free model registry, missing openrouter/free rotation, and dropped SSE model/cost/error metadata",
+      "severity": "HIGH",
+      "status": "resolved",
+      "verification": "PASS_LIVE",
+      "files": [
+        "lib/engine/config.ts",
+        "lib/engine/providers/openrouter.ts",
+        "lib/engine/providers/http-utils.ts",
+        "scripts/browser-e2e.mjs",
+        "scripts/live-integration.mjs",
+        "tests/context-and-streaming.test.ts",
+        "tests/health-and-providers.test.ts"
+      ]
+    },
+    {
+      "id": "NEW-007",
+      "title": "Reasoning models consumed 100% of tight max_tokens leaving empty content without retry or reasoning budget cap",
+      "severity": "HIGH",
+      "status": "resolved",
+      "verification": "PASS_LIVE",
+      "files": ["lib/engine/providers/openrouter.ts", "lib/engine/providers/http-utils.ts", "tests/health-and-providers.test.ts"]
+    },
+    {
+      "id": "NEW-008",
+      "title": "Planning mode follow-up refinement instructions missed stayPatterns and risked unnecessary LLM transition calls",
+      "severity": "MEDIUM",
+      "status": "resolved",
+      "verification": "PASS_LIVE",
+      "files": ["lib/engine/planning-workflow.ts", "tests/chat-and-retrieval.test.ts"]
+    },
+    {
+      "id": "NEW-009",
+      "title": "parseCSV passed File object directly to Papa.parse causing ReferenceError: FileReaderSync is not defined outside browser DOM",
+      "severity": "MEDIUM",
+      "status": "resolved",
+      "verification": "PASS_MOCKED",
+      "files": ["lib/engine/file-parser.ts", "tests/file-safety.test.ts"]
+    },
+    {
+      "id": "NEW-010",
+      "title": "tests/security.test.ts wrote rate-limit state into data/resagent.db and vitest forks pool hit ERR_IPC_CHANNEL_CLOSED on Node 26",
+      "severity": "MEDIUM",
+      "status": "resolved",
+      "verification": "PASS_MOCKED",
+      "files": ["tests/security.test.ts", "vitest.config.ts"]
+    }
+  ],
+  "remainingStaticOnlyFromPriorPhase": [
+    { "id": "NEW-001", "status": "resolved_static_only", "verification": "PASS_STATIC", "note": "Blocked on Docker absence" },
+    { "id": "NEW-005", "status": "resolved_static_only", "verification": "PASS_STATIC", "note": "Needs browser OCR runtime test" }
+  ],
+  "remainingOpenAndPartialCount": 16
+}

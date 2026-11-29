@@ -51,7 +51,7 @@ function heuristicTransition(query: string): boolean | null {
   ];
 
   const stayPatterns = [
-    /\b(plan|outline|brainstorm|scope|clarify|refine|change|modify|add|remove)\b/i,
+    /\b(plan|outline|brainstorm|scope|clarify|refine|change|modify|add|remove|focus|narrow|expand|include|exclude|emphasize|prioritize|cover|limit|specifically|instead)\b/i,
     /\?$/,
   ];
 

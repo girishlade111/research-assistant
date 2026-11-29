@@ -308,64 +308,25 @@ export const MODEL_REGISTRY: Record<"nvidia" | "openrouter", ResolvedModel[]> = 
   ],
   openrouter: [
     {
-      id: "nvidia/nemotron-3-super-120b-a12b:free",
+      id: "openrouter/free",
       provider: "openrouter",
       type: "balanced",
-      context_length: 32768,
-      max_output_tokens: 4096,
-      supports_json_mode: true,
-      tier: "free",
-      cost_per_1m_input: 0,
-      cost_per_1m_output: 0,
-      cost_priority: 1,
-      displayName: "Nemotron 3 Super (Free)",
-    },
-    {
-      id: "meta-llama/llama-3.3-70b-instruct:free",
-      provider: "openrouter",
-      type: "balanced",
-      context_length: 131072,
+      context_length: 200000,
       max_output_tokens: 8192,
       supports_json_mode: true,
       tier: "free",
       cost_per_1m_input: 0,
       cost_per_1m_output: 0,
       cost_priority: 1,
-      displayName: "Llama 3.3 70B (Free)",
-    },
-    {
-      id: "openai/gpt-oss-120b:free",
-      provider: "openrouter",
-      type: "reasoning",
-      context_length: 32768,
-      max_output_tokens: 4096,
-      supports_json_mode: true,
-      tier: "free",
-      cost_per_1m_input: 0,
-      cost_per_1m_output: 0,
-      cost_priority: 1,
-      displayName: "GPT-OSS 120B (Free)",
-    },
-    {
-      id: "qwen/qwen3-coder:free",
-      provider: "openrouter",
-      type: "coding",
-      context_length: 32768,
-      max_output_tokens: 4096,
-      supports_json_mode: true,
-      tier: "free",
-      cost_per_1m_input: 0,
-      cost_per_1m_output: 0,
-      cost_priority: 1,
-      displayName: "Qwen 3 Coder (Free)",
+      displayName: "Free Models Router",
     },
     {
       id: "google/gemma-4-31b-it:free",
       provider: "openrouter",
-      type: "fast",
-      context_length: 32768,
-      max_output_tokens: 4096,
-      supports_json_mode: false,
+      type: "balanced",
+      context_length: 262144,
+      max_output_tokens: 32768,
+      supports_json_mode: true,
       tier: "free",
       cost_per_1m_input: 0,
       cost_per_1m_output: 0,
@@ -373,30 +334,82 @@ export const MODEL_REGISTRY: Record<"nvidia" | "openrouter", ResolvedModel[]> = 
       displayName: "Gemma 4 31B (Free)",
     },
     {
-      id: "z-ai/glm-4.5-air:free",
+      id: "google/gemma-4-26b-a4b-it:free",
       provider: "openrouter",
       type: "fast",
-      context_length: 32768,
-      max_output_tokens: 4096,
+      context_length: 262144,
+      max_output_tokens: 32768,
       supports_json_mode: true,
       tier: "free",
       cost_per_1m_input: 0,
       cost_per_1m_output: 0,
       cost_priority: 1,
-      displayName: "GLM 4.5 Air (Free)",
+      displayName: "Gemma 4 26B A4B (Free)",
     },
     {
-      id: "minimax/minimax-m2.5:free",
+      id: "nvidia/nemotron-3.5-super-vl:free",
+      provider: "openrouter",
+      type: "coding",
+      context_length: 1000000,
+      max_output_tokens: 16384,
+      supports_json_mode: true,
+      tier: "free",
+      cost_per_1m_input: 0,
+      cost_per_1m_output: 0,
+      cost_priority: 1,
+      displayName: "Nemotron 3.5 Super VL (Free)",
+    },
+    {
+      id: "nvidia/nemotron-3.5-lightning:free",
       provider: "openrouter",
       type: "fast",
-      context_length: 32768,
-      max_output_tokens: 4096,
+      context_length: 1000000,
+      max_output_tokens: 16384,
       supports_json_mode: false,
       tier: "free",
       cost_per_1m_input: 0,
       cost_per_1m_output: 0,
       cost_priority: 1,
-      displayName: "MiniMax M2.5 (Free)",
+      displayName: "Nemotron 3.5 Lightning (Free)",
+    },
+    {
+      id: "nvidia/nemotron-3-ultra-550b-a55b:free",
+      provider: "openrouter",
+      type: "reasoning",
+      context_length: 1000000,
+      max_output_tokens: 16384,
+      supports_json_mode: false,
+      tier: "free",
+      cost_per_1m_input: 0,
+      cost_per_1m_output: 0,
+      cost_priority: 1,
+      displayName: "Nemotron 3 Ultra (Free)",
+    },
+    {
+      id: "baidu/ernie-5.5-flash-preview:free",
+      provider: "openrouter",
+      type: "fast",
+      context_length: 1024000,
+      max_output_tokens: 16384,
+      supports_json_mode: true,
+      tier: "free",
+      cost_per_1m_input: 0,
+      cost_per_1m_output: 0,
+      cost_priority: 1,
+      displayName: "ERNIE 5.5 Flash (Free)",
+    },
+    {
+      id: "recursive/flint-v1.0:free",
+      provider: "openrouter",
+      type: "balanced",
+      context_length: 262144,
+      max_output_tokens: 16384,
+      supports_json_mode: true,
+      tier: "free",
+      cost_per_1m_input: 0,
+      cost_per_1m_output: 0,
+      cost_priority: 1,
+      displayName: "Flint v1.0 (Free)",
     },
   ],
 };
@@ -430,17 +443,17 @@ export function resolveModelChain(
     preferred =
       (hasNvidia
         ? findModel("qwen/qwen3-coder-480b-a35b-instruct")
-        : findModel("qwen/qwen3-coder:free")) ?? ALL_MODELS[0];
+        : findModel("nvidia/nemotron-3.5-super-vl:free")) ?? ALL_MODELS[0];
   } else if (intent === "research" || intent === "comparison") {
     preferred =
       (hasNvidia
         ? findModel("moonshotai/kimi-k2-thinking")
-        : findModel("openai/gpt-oss-120b:free")) ?? ALL_MODELS[0];
+        : findModel("openrouter/free")) ?? ALL_MODELS[0];
   } else {
     preferred =
       (hasNvidia
         ? findModel("abacusai/dracarys-llama-3.1-70b-instruct")
-        : findModel("meta-llama/llama-3.3-70b-instruct:free")) ?? ALL_MODELS[0];
+        : findModel("openrouter/free")) ?? ALL_MODELS[0];
   }
 
   const usable = (m: ResolvedModel) =>
@@ -497,13 +510,13 @@ export function resolveStageModelChain(
   } else if (isLightweightStage) {
     // Prefer low-cost / fast models for lightweight stages
     stagePreferred = hasOpenRouter
-      ? findModel("meta-llama/llama-3.3-70b-instruct:free") ??
-        findModel("z-ai/glm-4.5-air:free")
+      ? findModel("openrouter/free") ??
+        findModel("baidu/ernie-5.5-flash-preview:free")
       : findModel("minimaxai/minimax-m2.7") ??
         findModel("z-ai/glm4.7");
   } else if (stage === "planning") {
     stagePreferred = hasOpenRouter
-      ? findModel("meta-llama/llama-3.3-70b-instruct:free")
+      ? findModel("openrouter/free")
       : findModel("nvidia/nemotron-3-super-120b-a12b");
   }
 

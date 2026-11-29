@@ -79,4 +79,31 @@ describe("Phase 0K: File Processing Safety & Dimension Caps", () => {
     expect(parsed.truncated).toBe(true);
     expect(parsed.truncationReason).toMatch(/truncated/i);
   });
+
+  it("parses CSV, JSON, and Markdown fixtures cleanly and falls back safely on malformed JSON", async () => {
+    const csvFile = new File(["name,score\nalpha,98\nbeta,87\n"], "metrics.csv", {
+      type: "text/csv",
+    });
+    const parsedCsv = await parseFile(csvFile);
+    expect(parsedCsv.content).toContain("name, score");
+    expect(parsedCsv.content).toContain("alpha, 98");
+
+    const jsonFile = new File(['{"service":"resagent","ok":true}'], "config.json", {
+      type: "application/json",
+    });
+    const parsedJson = await parseFile(jsonFile);
+    expect(parsedJson.content).toContain('"service":"resagent"');
+
+    const badJsonFile = new File(["{not-valid-json"], "broken.json", {
+      type: "application/json",
+    });
+    const parsedBadJson = await parseFile(badJsonFile);
+    expect(parsedBadJson.content).toBe("{not-valid-json");
+
+    const mdFile = new File(["# Title\n\n- Bullet 1"], "notes.md", {
+      type: "text/markdown",
+    });
+    const parsedMd = await parseFile(mdFile);
+    expect(parsedMd.content).toContain("# Title");
+  });
 });

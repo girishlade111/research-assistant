@@ -26,12 +26,21 @@ function buildHeaders(apiKey: string): Record<string, string> {
 function buildBody(options: LLMRequestOptions) {
   const model = findModel(options.model);
   const supportsJson = model?.supports_json_mode ?? false;
+  const maxTokens = clampModelMaxTokens(options.model, options.maxTokens, 4096);
+  // Bound reasoning tokens on tight budgets, JSON-mode calls, and non-reasoning-tier models
+  // so internal thinking does not consume the entire token budget or timeout fast chat/planning.
+  const shouldBoundReasoning =
+    options.jsonMode || maxTokens <= 1024 || model?.type !== "reasoning";
+  const reasoningBound = shouldBoundReasoning
+    ? { reasoning: { max_tokens: Math.max(32, Math.min(384, Math.floor(maxTokens * 0.2))) } }
+    : {};
   return {
     model: options.model,
     messages: options.messages,
-    max_tokens: clampModelMaxTokens(options.model, options.maxTokens, 4096),
+    max_tokens: maxTokens,
     temperature: options.temperature,
     stream: options.stream ?? false,
+    ...reasoningBound,
     ...(options.jsonMode && supportsJson ? { response_format: { type: "json_object" } } : {}),
   };
 }
@@ -90,9 +99,17 @@ export async function openrouterComplete(
     });
   }
 
-  const content: string = choices[0]?.message?.content ?? "";
+  const content = (choices[0]?.message?.content ?? "").trim();
+  if (!content) {
+    throw new ResearchError("OpenRouter returned empty text content", "invalid_model_response", {
+      provider: "openrouter",
+      providerCode: "INVALID_PROVIDER_RESPONSE",
+      model: typeof data.model === "string" ? data.model : options.model,
+      retryable: true,
+    });
+  }
   const usage = data.usage as
-    | { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number }
+    | { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number; cost?: number }
     | undefined;
   const hasUsage =
     typeof usage?.prompt_tokens === "number" && typeof usage?.completion_tokens === "number";
@@ -103,13 +120,14 @@ export async function openrouterComplete(
   const completionTokens = hasUsage
     ? usage!.completion_tokens!
     : estimateTokensFromText(content);
+  const reportedCost = typeof usage?.cost === "number" ? usage.cost : null;
 
   return {
     content,
     model_used: typeof data.model === "string" ? data.model : options.model,
     provider: "openrouter",
     durationMs: Date.now() - started,
-    estimatedCostUsd: computeModelCostUsd(options.model, promptTokens, completionTokens),
+    estimatedCostUsd: reportedCost ?? computeModelCostUsd(options.model, promptTokens, completionTokens),
     usage: {
       prompt_tokens: promptTokens,
       completion_tokens: completionTokens,
@@ -156,21 +174,28 @@ export async function openrouterStream(
 }
 
 export const FREE_MODEL_ROTATION = [
-  "meta-llama/llama-3.3-70b-instruct:free",
-  "z-ai/glm-4.5-air:free",
+  "openrouter/free",
+  "recursive/flint-v1.0:free",
+  "baidu/ernie-5.5-flash-preview:free",
   "google/gemma-4-31b-it:free",
-  "minimax/minimax-m2.5:free",
-  "nvidia/nemotron-3-super-120b-a12b:free",
-  "openai/gpt-oss-120b:free",
+  "google/gemma-4-26b-a4b-it:free",
+  "nvidia/nemotron-3.5-super-vl:free",
+  "nvidia/nemotron-3.5-lightning:free",
 ];
 
+function isFreeOpenRouterModel(modelId: string): boolean {
+  return modelId === "openrouter/free" || modelId.endsWith(":free");
+}
+
 function shouldRotateFreeModel(err: ResearchError, currentModel: string): boolean {
-  if (!currentModel.endsWith(":free")) return false;
+  if (!isFreeOpenRouterModel(currentModel)) return false;
   return (
     err.statusCode === 429 ||
     err.kind === "provider_rate_limit" ||
+    err.kind === "invalid_model_response" ||
     err.providerCode === "RATE_LIMITED" ||
-    err.providerCode === "MODEL_UNAVAILABLE"
+    err.providerCode === "MODEL_UNAVAILABLE" ||
+    err.providerCode === "INVALID_PROVIDER_RESPONSE"
   );
 }
 

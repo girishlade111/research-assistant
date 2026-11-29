@@ -186,7 +186,7 @@ describe("Phase 0C & 0D: Capability-Aware Health & AI Provider Error Taxonomy", 
     };
 
     const res = await openrouterWithRetry("sk-or-v1-ok", {
-      model: "meta-llama/llama-3.3-70b-instruct:free",
+      model: "google/gemma-4-31b-it:free",
       messages: [{ role: "user", content: "hi" }],
       maxTokens: 128,
       temperature: 0.1,
@@ -194,7 +194,43 @@ describe("Phase 0C & 0D: Capability-Aware Health & AI Provider Error Taxonomy", 
     });
     expect(res.content).toBe("Recovered on free alternate");
     expect(modelsTried).toHaveLength(2);
-    expect(modelsTried.every((m) => m.endsWith(":free"))).toBe(true);
+    expect(modelsTried.every((m) => m === "openrouter/free" || m.endsWith(":free"))).toBe(true);
+
+    // Empty content from reasoning-exhausted response triggers free rotation instead of returning blank text
+    const reasoningTries: string[] = [];
+    const emptyReasoningFetch: typeof fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as { model: string };
+      reasoningTries.push(body.model);
+      if (reasoningTries.length === 1) {
+        return new Response(
+          JSON.stringify({
+            model: body.model,
+            choices: [{ message: { content: null, reasoning: "Thinking..." } }],
+            usage: { prompt_tokens: 10, completion_tokens: 128, total_tokens: 138, cost: 0 },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          model: "recursive/flint-v1.0:free",
+          choices: [{ message: { content: "Recovered with non-empty answer" } }],
+          usage: { prompt_tokens: 10, completion_tokens: 12, total_tokens: 22, cost: 0 },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    };
+    const recoveredEmpty = await openrouterWithRetry("sk-or-v1-ok", {
+      model: "nvidia/nemotron-3.5-lightning:free",
+      messages: [{ role: "user", content: "hi" }],
+      maxTokens: 128,
+      temperature: 0.1,
+      fetchFn: emptyReasoningFetch,
+    });
+    expect(recoveredEmpty.content).toBe("Recovered with non-empty answer");
+    expect(recoveredEmpty.model_used).toBe("recursive/flint-v1.0:free");
+    expect(recoveredEmpty.estimatedCostUsd).toBe(0);
+    expect(reasoningTries).toHaveLength(2);
 
     // 402 billing required surfaces actionable error and never retries
     let billingCalls = 0;

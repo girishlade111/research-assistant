@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { searchSearxng, clearSearxngCacheForTest } from "@/lib/engine/search/searxng";
 import { crawlSourcesBatch, crawlUrlWithCrawl4AI, clearCrawl4AICacheForTest } from "@/lib/engine/fetch/crawl4ai";
 import { runSingleAgent } from "@/lib/engine/agent";
+import { detectPlanningTransition } from "@/lib/engine/planning-workflow";
 import { SqliteResearchRepository, setResearchRepositoryForTest } from "@/lib/engine/run/store";
 
 describe("Phase 0E & 0F: Core Chat Mode, Search & Crawler Stabilization", () => {
@@ -260,5 +261,18 @@ describe("Phase 0E & 0F: Core Chat Mode, Search & Crawler Stabilization", () => 
     } finally {
       globalThis.fetch = prevFetch;
     }
+  });
+
+  it("keeps planning refinement instructions in planning mode and transitions only on explicit confirmation", async () => {
+    const refine = await detectPlanningTransition(
+      "Focus specifically on Cache-Control and ETag revalidation.",
+      { openrouterKey: "sk-or-v1-test" }
+    );
+    expect(refine.shouldBeginResearch).toBe(false);
+
+    const confirm = await detectPlanningTransition("proceed", {
+      openrouterKey: "sk-or-v1-test",
+    });
+    expect(confirm.shouldBeginResearch).toBe(true);
   });
 });
