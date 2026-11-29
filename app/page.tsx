@@ -287,6 +287,8 @@ const ChatMessageBubble = memo(
       return (
         prev.id === next.id &&
         prev.showSteps === next.showSteps &&
+        prev.statusMessage === next.statusMessage &&
+        prev.resumable === next.resumable &&
         prev.error === next.error &&
         prev.sections.length === next.sections.length &&
         prevProps.canRegenerate === nextProps.canRegenerate
@@ -334,6 +336,11 @@ export default function HomePage() {
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [capabilities, setCapabilities] = useState<{
+    chat: boolean;
+    search: boolean;
+    deepResearch: boolean;
+  } | null>(null);
 
   useEffect(() => {
     if (isMobile) setSidebarOpen(false);
