@@ -1,10 +1,40 @@
 import type { AgentStepEvent, ResearchResult, WorkflowMode } from "./types";
 
 export interface SSEStreamCallbacks {
+  onGenerationStarted?: (payload: {
+    requestedModel: string;
+    selectedModel: string;
+    provider: string;
+    routingStrategy?: string;
+    taskCategory?: string;
+  }) => void;
   onResearchCreated?: (payload: { researchId: string }) => void;
+  onTaskUpdated?: (payload: Record<string, unknown>) => void;
+  onResearchPaused?: (payload: { researchId: string; pausedFromState?: string }) => void;
   onStatus: (message: string) => void;
   onStep: (step: AgentStepEvent) => void;
   onToken: (text: string) => void;
+  onReasoningStatus?: (message: string) => void;
+  onToolCall?: (payload: { id: string; name: string; arguments: Record<string, unknown> }) => void;
+  onToolResult?: (payload: { id: string; name: string; output: unknown }) => void;
+  onUsage?: (payload: {
+    requestedModel: string;
+    actualModel: string;
+    provider: string;
+    inputTokens: number;
+    outputTokens: number;
+    totalTokens: number;
+    actualCostUsd?: number | null;
+    estimatedCostUsd?: number | null;
+    durationMs: number;
+  }) => void;
+  onContextWarning?: (payload: { reasons: string[] }) => void;
+  onModelFallback?: (payload: {
+    fromModel: string;
+    toModel: string;
+    provider: string;
+    reason?: string;
+  }) => void;
   onResult: (result: ResearchResult) => void;
   onError: (message: string) => void;
   onDone: () => void;
@@ -59,10 +89,62 @@ export async function readSSEStream(
     }
 
     switch (eventName) {
+      case "generation_started":
+        callbacks.onGenerationStarted?.(
+          parsed as unknown as {
+            requestedModel: string;
+            selectedModel: string;
+            provider: string;
+            routingStrategy?: string;
+            taskCategory?: string;
+          }
+        );
+        break;
       case "research_created":
         if (typeof parsed?.researchId === "string") {
           callbacks.onResearchCreated?.(parsed as { researchId: string });
         }
+        break;
+      case "reasoning_status":
+        callbacks.onReasoningStatus?.(String(parsed.message ?? ""));
+        break;
+      case "tool_call":
+        callbacks.onToolCall?.(
+          parsed as unknown as { id: string; name: string; arguments: Record<string, unknown> }
+        );
+        break;
+      case "tool_result":
+        callbacks.onToolResult?.(
+          parsed as unknown as { id: string; name: string; output: unknown }
+        );
+        break;
+      case "usage":
+        callbacks.onUsage?.(
+          parsed as unknown as {
+            requestedModel: string;
+            actualModel: string;
+            provider: string;
+            inputTokens: number;
+            outputTokens: number;
+            totalTokens: number;
+            actualCostUsd?: number | null;
+            estimatedCostUsd?: number | null;
+            durationMs: number;
+          }
+        );
+        break;
+      case "context_warning":
+        callbacks.onContextWarning?.(parsed as unknown as { reasons: string[] });
+        break;
+      case "model_fallback":
+        callbacks.onModelFallback?.(
+          parsed as unknown as {
+            fromModel: string;
+            toModel: string;
+            provider: string;
+            reason?: string;
+          }
+        );
         break;
       case "status":
         callbacks.onStatus(String(parsed.message ?? ""));
@@ -88,6 +170,15 @@ export async function readSSEStream(
         if (parsed?.result) {
           callbacks.onResult(parsed.result as ResearchResult);
         }
+        break;
+      case "task_updated":
+        callbacks.onTaskUpdated?.(parsed);
+        break;
+      case "research_paused":
+        callbacks.onResearchPaused?.(
+          parsed as unknown as { researchId: string; pausedFromState?: string }
+        );
+        callbacks.onStatus("Research paused cleanly at checkpoint.");
         break;
       case "research_cancelled":
         callbacks.onStatus("Research cancelled.");

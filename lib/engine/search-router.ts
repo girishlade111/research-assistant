@@ -192,6 +192,35 @@ export interface DeepSearchExecutionOutcome {
   warnings: string[];
 }
 
+function applyDomainFilters(
+  items: ResearchSearchResult[],
+  includeDomains?: string[],
+  excludeDomains?: string[]
+): ResearchSearchResult[] {
+  const excluded = (excludeDomains ?? []).map((d) => d.trim().toLowerCase()).filter(Boolean);
+  const included = (includeDomains ?? []).map((d) => d.trim().toLowerCase()).filter(Boolean);
+
+  const filtered = excluded.length
+    ? items.filter((item) => {
+        const domain = item.domain.toLowerCase();
+        return !excluded.some((ex) => domain === ex || domain.endsWith(`.${ex}`));
+      })
+    : items;
+
+  if (included.length === 0) return filtered;
+
+  return [...filtered].sort((a, b) => {
+    const aPreferred = included.some(
+      (inc) => a.domain.toLowerCase() === inc || a.domain.toLowerCase().endsWith(`.${inc}`)
+    );
+    const bPreferred = included.some(
+      (inc) => b.domain.toLowerCase() === inc || b.domain.toLowerCase().endsWith(`.${inc}`)
+    );
+    if (aPreferred === bPreferred) return 0;
+    return aPreferred ? -1 : 1;
+  });
+}
+
 /**
  * Primary Deep Research search transport.
  * Uses SearXNG first, optionally augments with arXiv for academic/scientific queries,
@@ -248,10 +277,14 @@ export async function executeDeepSearch(
   }
 
   if (!searxFailed) {
-    const merged = rankAndDeduplicateSearchResults([...searxResults, ...academicResults], {
-      query: effectiveQuery,
-      freshnessRequired: Boolean(options.freshness),
-    });
+    const merged = applyDomainFilters(
+      rankAndDeduplicateSearchResults([...searxResults, ...academicResults], {
+        query: effectiveQuery,
+        freshnessRequired: Boolean(options.freshness),
+      }),
+      options.includeDomains,
+      options.excludeDomains
+    );
     return {
       results: merged.slice(0, options.maxResults),
       provider: "searxng",
@@ -266,9 +299,13 @@ export async function executeDeepSearch(
     searchDuckDuckGoFallback(effectiveQuery, Math.ceil(options.maxResults / 2), signal),
   ]);
 
-  const fallbackMerged = rankAndDeduplicateSearchResults(
-    [...ddg, ...wiki, ...academicResults],
-    { query: effectiveQuery, freshnessRequired: Boolean(options.freshness) }
+  const fallbackMerged = applyDomainFilters(
+    rankAndDeduplicateSearchResults([...ddg, ...wiki, ...academicResults], {
+      query: effectiveQuery,
+      freshnessRequired: Boolean(options.freshness),
+    }),
+    options.includeDomains,
+    options.excludeDomains
   );
 
   const fallbackProvider: SearchProvider =

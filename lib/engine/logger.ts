@@ -5,7 +5,12 @@ export type LogLevel = "debug" | "info" | "warn" | "error";
 
 export interface LogCorrelationContext {
   requestId?: string;
+  actorScope?: string;
+  conversationId?: string;
+  messageId?: string;
   researchId?: string;
+  operation?: string;
+  outcome?: "ok" | "error" | "cancelled";
   stage?: string;
   provider?: string;
   model?: string;
@@ -35,6 +40,10 @@ const LEVEL_RANK: Record<LogLevel, number> = {
 const SECRET_KEYS = new Set([
   "apikey",
   "api_key",
+  "encryptedapikey",
+  "encrypted_api_key",
+  "x-api-key",
+  "x-goog-api-key",
   "authorization",
   "cookie",
   "set-cookie",
@@ -43,6 +52,7 @@ const SECRET_KEYS = new Set([
   "password",
   "nvidiaKey",
   "openrouterKey",
+  "providerkeys",
   "accessSecret",
 ]);
 
@@ -66,7 +76,12 @@ export function redactString(input: string): string {
     .replace(/Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi, "Bearer [REDACTED]")
     .replace(/nvapi-[A-Za-z0-9\-_]+/gi, "nvapi-[REDACTED]")
     .replace(/sk-or-v1-[A-Za-z0-9\-_]+/gi, "sk-or-v1-[REDACTED]")
-    .replace(/sk-[A-Za-z0-9]{16,}/gi, "sk-[REDACTED]");
+    .replace(/sk-ant-[A-Za-z0-9\-_]+/gi, "sk-ant-[REDACTED]")
+    .replace(/gsk_[A-Za-z0-9\-_]{12,}/gi, "gsk_[REDACTED]")
+    .replace(/hf_[A-Za-z0-9\-_]{12,}/gi, "hf_[REDACTED]")
+    .replace(/xai-[A-Za-z0-9\-_]{12,}/gi, "xai-[REDACTED]")
+    .replace(/AIza[A-Za-z0-9\-_]{16,}/g, "AIza[REDACTED]")
+    .replace(/sk-[A-Za-z0-9\-_]{16,}/gi, "sk-[REDACTED]");
 }
 
 export function redactObject(value: unknown, depth: number = 0, level: LogLevel = "info"): unknown {

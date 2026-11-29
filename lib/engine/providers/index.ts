@@ -1,13 +1,14 @@
 import { z } from "zod";
-import { nvidiaWithRetry } from "./nvidia";
-import { openrouterWithRetry } from "./openrouter";
-import type {
-  ApiKeys,
-  IntentType,
-  LLMMessage,
-  LLMResponse,
-  PipelineTaskStage,
-  StreamCallback,
+import {
+  SUPPORTED_PROVIDER_IDS,
+  type ApiKeys,
+  type IntentType,
+  type LLMMessage,
+  type LLMResponse,
+  type NormalizedToolDeclaration,
+  type PipelineTaskStage,
+  type ProviderId,
+  type StreamCallback,
 } from "../types";
 import {
   TOKEN_LIMITS,
@@ -17,18 +18,30 @@ import {
 } from "../config";
 import { ResearchError } from "../errors";
 import type { ResearchBudgetManager } from "../budget/tracker";
+import {
+  providerGateway,
+  resolveProviderCredentialFromKeys,
+} from "./gateway";
+
+export { providerGateway, resolveProviderCredentialFromKeys } from "./gateway";
 
 export interface GenerateAIResponseArgs {
   model: string;
-  provider: "nvidia" | "openrouter" | string;
+  provider: ProviderId | string;
+  baseUrl?: string;
   messages: LLMMessage[];
   stream: boolean;
   apiKeys: ApiKeys;
   onChunk?: StreamCallback;
   maxTokens?: number;
   temperature?: number;
+  topP?: number;
+  reasoningEffort?: "none" | "low" | "medium" | "high";
+  reasoningBudgetTokens?: number;
   timeoutMs?: number;
   jsonMode?: boolean;
+  tools?: NormalizedToolDeclaration[];
+  toolChoice?: "auto" | "none";
   signal?: AbortSignal;
   onHttpAttempt?: (info: { model: string; provider: string; attempt: number }) => boolean;
 }
@@ -36,21 +49,26 @@ export interface GenerateAIResponseArgs {
 export async function generateAIResponse({
   model,
   provider,
+  baseUrl,
   messages,
   stream,
   apiKeys,
   onChunk,
   maxTokens,
   temperature,
+  topP,
+  reasoningEffort,
+  reasoningBudgetTokens,
   timeoutMs,
   jsonMode,
+  tools,
+  toolChoice,
   signal,
   onHttpAttempt,
 }: GenerateAIResponseArgs): Promise<LLMResponse> {
   const registered = findModel(model);
   const env = getEngineEnvConfig();
 
-  // Enforce model context length conservatively so requests don't blow context windows
   const maxContextTokens = registered?.context_length ?? TOKEN_LIMITS.contextWindow;
   const requestedOut = maxTokens ?? TOKEN_LIMITS.agentMaxTokens;
   const clampedOut = Math.min(
@@ -59,39 +77,41 @@ export async function generateAIResponse({
     Math.floor(maxContextTokens * 0.45)
   );
 
+  const normalizedProvider = (
+    SUPPORTED_PROVIDER_IDS.includes(provider as ProviderId) ? provider : "openrouter"
+  ) as ProviderId;
+
   const options = {
     model,
+    provider: normalizedProvider,
+    baseUrl,
     messages,
     maxTokens: clampedOut,
     temperature: temperature ?? 0.3,
+    topP,
+    reasoningEffort,
+    reasoningBudgetTokens,
     stream,
     timeoutMs: timeoutMs ?? env.llmTimeoutMs,
-    jsonMode: Boolean(jsonMode && (registered?.supports_json_mode ?? provider === "openrouter")),
+    jsonMode: Boolean(
+      jsonMode &&
+        (registered?.supports_json_mode ??
+          (normalizedProvider === "openrouter" ||
+            normalizedProvider === "openai" ||
+            normalizedProvider === "gemini"))
+    ),
+    tools,
+    toolChoice,
     signal,
     onHttpAttempt,
   };
 
-  if (provider === "nvidia") {
-    if (!apiKeys.nvidiaKey) {
-      throw new ResearchError("Missing NVIDIA API key", "provider_auth", {
-        provider: "nvidia",
-        providerCode: "MISSING_CONFIGURATION",
-        model,
-        retryable: false,
-      });
-    }
-    return nvidiaWithRetry(apiKeys.nvidiaKey, options, onChunk);
-  }
-
-  if (!apiKeys.openrouterKey) {
-    throw new ResearchError("Missing OpenRouter API key", "provider_auth", {
-      provider: "openrouter",
-      providerCode: "MISSING_CONFIGURATION",
-      model,
-      retryable: false,
-    });
-  }
-  return openrouterWithRetry(apiKeys.openrouterKey, options, onChunk);
+  return providerGateway.execute({
+    providerId: normalizedProvider,
+    apiKeys,
+    options,
+    onChunk,
+  });
 }
 
 export function extractJsonSubstring(raw: string): string {
@@ -129,13 +149,6 @@ export interface StructuredJsonCallOptions<T> {
   forSynthesis?: boolean;
 }
 
-/**
- * Executes a model call expecting validated JSON with:
- * - model-capability-aware selection
- * - deterministic JSON extraction + Zod schema validation
- * - at most ONE bounded repair call if malformed JSON is returned
- * - fallback across candidate models only within budget
- */
 export async function completeStructuredJson<T>(
   opts: StructuredJsonCallOptions<T>
 ): Promise<{ data: T; response: LLMResponse } | null> {
@@ -184,10 +197,8 @@ export async function completeStructuredJson<T>(
     } catch (err) {
       opts.budget?.commitAiCall(response);
       if (opts.signal?.aborted) throw err;
-      // Continue to bounded repair if we actually received text content
     }
 
-    // One bounded repair attempt on the same or fallback fast model if budget permits
     if (response?.content && opts.budget) {
       const repairCheck = opts.budget.tryReserveAiCall({ forSynthesis: opts.forSynthesis });
       if (!repairCheck.allowed) continue;
@@ -233,15 +244,18 @@ export async function completeStructuredJson<T>(
 export function checkProvidersConfig(apiKeys: ApiKeys): {
   nvidiaConfigured: boolean;
   openrouterConfigured: boolean;
+  configuredProviders: ProviderId[];
   anyConfigured: boolean;
 } {
-  const nvidiaConfigured = Boolean(apiKeys.nvidiaKey && apiKeys.nvidiaKey.trim().length > 0);
-  const openrouterConfigured = Boolean(
-    apiKeys.openrouterKey && apiKeys.openrouterKey.trim().length > 0
+  const configuredProviders = SUPPORTED_PROVIDER_IDS.filter(
+    (id) => resolveProviderCredentialFromKeys(id, apiKeys).configured
   );
+  const nvidiaConfigured = configuredProviders.includes("nvidia");
+  const openrouterConfigured = configuredProviders.includes("openrouter");
   return {
     nvidiaConfigured,
     openrouterConfigured,
-    anyConfigured: nvidiaConfigured || openrouterConfigured,
+    configuredProviders,
+    anyConfigured: configuredProviders.length > 0,
   };
 }

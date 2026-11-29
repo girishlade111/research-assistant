@@ -5,7 +5,9 @@ import type {
   ContradictionRecord,
   Evidence,
   FileContext,
+  LLMContentPart,
   LLMMessage,
+  NormalizedToolDeclaration,
   ResearchClaim,
   ResearchPlan,
   ResearchSource,
@@ -87,7 +89,19 @@ function scoreChunk(chunk: string, query: string): number {
 
 export interface UnifiedContextResult extends BuiltContext {
   selectedConversationHistory: LLMMessage[];
+  multimodalParts: LLMContentPart[];
   budgetReport: ContextBudgetReport;
+}
+
+export function estimateImageMultimodalTokens(file: FileContext): number {
+  if (!file.inlineDataUrl) return 0;
+  if (file.width && file.height) {
+    // Conservative tile-based token estimate (~85 base + ~170 per 512x512 tile)
+    const tilesX = Math.max(1, Math.ceil(Math.min(file.width, 2048) / 512));
+    const tilesY = Math.max(1, Math.ceil(Math.min(file.height, 2048) / 512));
+    return 85 + tilesX * tilesY * 170;
+  }
+  return 765;
 }
 
 export function buildUnifiedChatContext(params: {
@@ -99,6 +113,8 @@ export function buildUnifiedChatContext(params: {
   modelId?: string;
   tokenLimitOverride?: number;
   reservedOutputTokens?: number;
+  reasoningBudgetTokens?: number;
+  tools?: NormalizedToolDeclaration[];
 }): UnifiedContextResult {
   const modelInfo = params.modelId && params.modelId !== "auto" ? findModel(params.modelId) : undefined;
   const modelContextWindow =
@@ -118,13 +134,31 @@ export function buildUnifiedChatContext(params: {
     maxOutCap,
     Math.floor(modelContextWindow * 0.45)
   );
+  const reasoningBudgetTokens = Math.max(
+    0,
+    Math.min(params.reasoningBudgetTokens ?? 0, Math.floor(modelContextWindow * 0.2))
+  );
+  const toolSchemaTokens = params.tools?.length
+    ? estimateTokensConservative(JSON.stringify(params.tools))
+    : 0;
+  const multimodalTokens = params.files.reduce(
+    (sum, f) => sum + estimateImageMultimodalTokens(f),
+    0
+  );
   const safetyMarginTokens = Math.max(256, Math.floor(modelContextWindow * 0.08));
   const systemTokens = estimateTokensConservative(params.systemPrompt ?? "");
   const queryTokens = estimateTokensConservative(params.query);
 
   const availableBudgetTokens = Math.max(
     512,
-    modelContextWindow - reservedOutputTokens - systemTokens - queryTokens - safetyMarginTokens
+    modelContextWindow -
+      reservedOutputTokens -
+      reasoningBudgetTokens -
+      toolSchemaTokens -
+      multimodalTokens -
+      systemTokens -
+      queryTokens -
+      safetyMarginTokens
   );
 
   // 1. Fit recent conversation history within budget (up to 35% if files/search exist, else 85%)
@@ -293,13 +327,33 @@ export function buildUnifiedChatContext(params: {
     );
   }
 
+  const multimodalParts: LLMContentPart[] = [];
+  for (const file of params.files) {
+    if (file.inlineDataUrl && file.modality === "image") {
+      multimodalParts.push({
+        type: "image_url",
+        image_url: { url: file.inlineDataUrl, detail: "auto" },
+        mimeType: file.mimeType || file.fileType,
+      });
+    }
+  }
+
   const budgetReport: ContextBudgetReport = {
     modelId: params.modelId || "auto",
     modelContextWindow,
     reservedOutputTokens,
+    reasoningBudgetTokens,
+    multimodalTokens,
+    toolSchemaTokens,
     safetyMarginTokens,
     availableBudgetTokens,
-    estimatedTokensUsed: historyTokensUsed + contextTokensUsed + systemTokens + queryTokens,
+    estimatedTokensUsed:
+      historyTokensUsed +
+      contextTokensUsed +
+      systemTokens +
+      queryTokens +
+      multimodalTokens +
+      toolSchemaTokens,
     totalContentCharsReceived,
     selectedChars,
     omittedChars,
@@ -314,9 +368,10 @@ export function buildUnifiedChatContext(params: {
   return {
     text: sections.join("\n\n").trim(),
     sourceCount: allSources.length,
-    estimatedTokens: contextTokensUsed,
+    estimatedTokens: contextTokensUsed + multimodalTokens,
     sources: allSources,
     selectedConversationHistory,
+    multimodalParts,
     budgetReport,
   };
 }

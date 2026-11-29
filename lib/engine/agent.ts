@@ -1,3 +1,4 @@
+import type { CatalogModelRecord } from "../core/contracts";
 import type {
   AgentStepEvent,
   LLMMessage,
@@ -7,9 +8,11 @@ import type {
   SingleAgentInput,
   WorkflowMode,
 } from "./types";
-import { TOKEN_LIMITS, getEngineEnvConfig, resolveModelChain } from "./config";
+import { TOKEN_LIMITS, getEngineEnvConfig } from "./config";
 import { buildUnifiedChatContext } from "./context-builder";
 import { generateAIResponse } from "./providers";
+import { assembleSystemInstructions } from "./prompts/repository";
+import { routeModelForTask } from "./routing/router";
 import { buildResultFromMarkdown } from "./response-normalizer";
 import { detectPlanningTransition, runPlanningChat } from "./planning-workflow";
 import { inferIntentType, isSimpleGreeting } from "./research/intent";
@@ -184,46 +187,112 @@ export async function runSingleAgent(input: SingleAgentInput): Promise<ResearchR
       onStep?.(skipSearchStep);
     }
 
-    const { primary, fallbacks } = resolveModelChain(selectedModel, intent, apiKeys);
-    const candidates = [primary, ...fallbacks];
-    const systemPrompt = buildChatSystemPrompt(files.length > 0, searchResults.length > 0);
-    const builtContext = buildUnifiedChatContext({
+    const hasNativeImages = files.some(
+      (f) => f.modality === "image" && Boolean(f.inlineDataUrl)
+    );
+    const hasAudioAttachments = files.some((f) => f.modality === "audio");
+    const routingStrategy =
+      input.routingStrategy ?? (selectedModel && selectedModel !== "auto" ? "manual" : "auto");
+    const taskCategory = hasNativeImages
+      ? "image_analysis"
+      : input.generationSettings?.structuredOutput
+        ? "structured_output"
+        : files.length > 0
+          ? "document_analysis"
+          : searchResults.length > 0
+            ? "search_synthesis"
+            : "normal_chat";
+
+    const decision = routeModelForTask({
+      requestedModel: selectedModel,
+      strategy: routingStrategy,
+      taskCategory,
+      requiresVision: hasNativeImages,
+      requiresAudio: hasAudioAttachments,
+      requiresTools: Boolean(input.tools && input.tools.length > 0),
+      requiresStructuredOutput: Boolean(input.generationSettings?.structuredOutput),
+      allowPaidModelFallback: input.generationSettings?.allowFallback ?? true,
+      apiKeys,
+    });
+
+    if (!decision.selectedModel) {
+      throw new ResearchError(
+        decision.reason || "No compatible model available for this request",
+        "invalid_request",
+        {
+          providerCode: "MODEL_NOT_SUPPORTED",
+          statusCode: 400,
+          retryable: false,
+        }
+      );
+    }
+
+    const allowFallback = input.generationSettings?.allowFallback ?? true;
+    const candidates: CatalogModelRecord[] = allowFallback
+      ? [decision.selectedModel, ...decision.fallbackModels]
+      : [decision.selectedModel];
+
+    const coreSystemPrompt = buildChatSystemPrompt(files.length > 0, searchResults.length > 0);
+    const systemPrompt = assembleSystemInstructions({
+      coreSystemPrompt,
+      globalInstruction: input.systemInstruction,
+      responseLanguage: input.generationSettings?.responseLanguage,
+      responseLength: input.generationSettings?.responseLength,
+      responseStyle: input.generationSettings?.responseStyle,
+    });
+
+    onEvent?.("generation_started", {
+      requestedModel: selectedModel,
+      selectedModel: decision.selectedModel.id,
+      provider: decision.selectedModel.provider,
+      routingStrategy: decision.strategy,
+      taskCategory: decision.taskCategory,
+    });
+
+    onStatus?.(`Generating with ${decision.selectedModel.displayName}...`);
+    const step4Start = Date.now();
+    onStep?.({
+      id: "synthesize",
+      title: "Generate response",
+      detail: `Streaming with ${decision.selectedModel.displayName}`,
+      status: "running",
+    });
+
+    let finalContent = "";
+    let modelUsed = decision.selectedModel.id;
+    let providerUsed: string = decision.selectedModel.provider;
+    let tokensUsed = 0;
+    let inputTokens = 0;
+    let outputTokens = 0;
+    let reasoningTokens: number | undefined;
+    let cachedTokens: number | undefined;
+    let actualCostUsd: number | null = null;
+    let estimatedCostUsd: number | null = null;
+    let isFallback = false;
+    let finalBuiltContext = buildUnifiedChatContext({
       searchResults,
       files,
       query,
       systemPrompt,
       conversationHistory,
-      modelId: primary.id,
-      reservedOutputTokens: TOKEN_LIMITS.agentMaxTokens,
+      modelId: decision.selectedModel.id,
+      tokenLimitOverride: decision.selectedModel.contextWindow ?? TOKEN_LIMITS.contextWindow,
+      reservedOutputTokens:
+        input.generationSettings?.maxOutputTokens ?? TOKEN_LIMITS.agentMaxTokens,
+      reasoningBudgetTokens: input.generationSettings?.reasoningBudgetTokens,
+      tools: input.tools,
     });
-    if (builtContext.budgetReport.truncated) {
-      chatLimitations.push(...builtContext.budgetReport.truncationReasons);
+    if (finalBuiltContext.budgetReport.truncated) {
+      chatLimitations.push(...finalBuiltContext.budgetReport.truncationReasons);
+      onEvent?.("context_warning", {
+        reasons: finalBuiltContext.budgetReport.truncationReasons,
+        budget: finalBuiltContext.budgetReport,
+      });
     }
-    const userMessageContent = builtContext.text
-      ? `Context:\n${builtContext.text}\n\nUser Question:\n${query}`
-      : query;
-    const messages: LLMMessage[] = [
-      { role: "system", content: systemPrompt },
-      ...builtContext.selectedConversationHistory,
-      { role: "user", content: userMessageContent },
-    ];
 
-    onStatus?.(`Generating with ${primary.displayName}...`);
-    const step4Start = Date.now();
-    onStep?.({
-      id: "synthesize",
-      title: "Generate response",
-      detail: `Streaming with ${primary.displayName}`,
-      status: "running",
-    });
-
-    let finalContent = "";
-    let modelUsed = primary.id;
-    let providerUsed = primary.provider;
-    let tokensUsed = 0;
-    let isFallback = false;
     let lastError: unknown;
     const failedAuthProviders = new Set<string>();
+    const streamEnabled = Boolean(onToken) && (input.generationSettings?.streaming ?? true);
 
     for (let i = 0; i < candidates.length; i++) {
       const candidate = candidates[i];
@@ -234,31 +303,115 @@ export async function runSingleAgent(input: SingleAgentInput): Promise<ResearchR
           retryable: false,
         });
       }
+
+      if (i > 0) {
+        // Compute a fresh context budget specifically sized for each fallback candidate
+        finalBuiltContext = buildUnifiedChatContext({
+          searchResults,
+          files,
+          query,
+          systemPrompt,
+          conversationHistory,
+          modelId: candidate.id,
+          tokenLimitOverride: candidate.contextWindow ?? TOKEN_LIMITS.contextWindow,
+          reservedOutputTokens:
+            input.generationSettings?.maxOutputTokens ?? TOKEN_LIMITS.agentMaxTokens,
+          reasoningBudgetTokens: input.generationSettings?.reasoningBudgetTokens,
+          tools: input.tools,
+        });
+        onEvent?.("model_fallback", {
+          fromModel: candidates[i - 1].id,
+          toModel: candidate.id,
+          provider: candidate.provider,
+          reason:
+            lastError instanceof Error ? lastError.message : "Previous candidate unavailable",
+        });
+      }
+
+      const userMessageContent = finalBuiltContext.text
+        ? `Context:\n${finalBuiltContext.text}\n\nUser Question:\n${query}`
+        : query;
+
+      // Only send native multimodal parts if candidate actually supports the requested modality
+      const supportsCandidateVision = candidate.vision === "SUPPORTED";
+      const safeParts =
+        supportsCandidateVision && finalBuiltContext.multimodalParts.length > 0
+          ? [
+              { type: "text" as const, text: userMessageContent },
+              ...finalBuiltContext.multimodalParts,
+            ]
+          : undefined;
+
+      const messages: LLMMessage[] = [
+        { role: "system", content: systemPrompt },
+        ...finalBuiltContext.selectedConversationHistory,
+        {
+          role: "user",
+          content: userMessageContent,
+          ...(safeParts ? { parts: safeParts } : {}),
+        },
+      ];
+
       let streamedAnything = false;
       try {
         const response = await generateAIResponse({
           model: candidate.id,
           provider: candidate.provider,
+          baseUrl: apiKeys.providerBaseUrls?.[candidate.provider],
           messages,
-          stream: Boolean(onToken),
-          onChunk: onToken
-            ? (chunk) => {
-                if (chunk) {
-                  streamedAnything = true;
-                  onToken(chunk);
+          stream: streamEnabled,
+          onChunk:
+            streamEnabled && onToken
+              ? (chunk) => {
+                  if (chunk) {
+                    streamedAnything = true;
+                    onToken(chunk);
+                  }
                 }
-              }
-            : undefined,
-          maxTokens: TOKEN_LIMITS.agentMaxTokens,
-          temperature: 0.5,
+              : undefined,
+          maxTokens: input.generationSettings?.maxOutputTokens ?? TOKEN_LIMITS.agentMaxTokens,
+          temperature: input.generationSettings?.temperature ?? 0.5,
+          topP: input.generationSettings?.topP,
+          reasoningEffort: input.generationSettings?.reasoningEffort,
+          reasoningBudgetTokens: input.generationSettings?.reasoningBudgetTokens,
+          jsonMode: input.generationSettings?.structuredOutput,
+          tools: input.tools,
           apiKeys,
           signal,
         });
+        if (!streamEnabled && onToken && response.content) {
+          onToken(response.content);
+        }
+        if (response.toolCalls && response.toolCalls.length > 0) {
+          for (const tc of response.toolCalls) {
+            onEvent?.("tool_call", tc);
+          }
+        }
         finalContent = response.content;
         modelUsed = response.model_used || candidate.id;
-        providerUsed = candidate.provider;
+        providerUsed = response.provider;
         tokensUsed = response.usage.total_tokens;
-        isFallback = i > 0;
+        inputTokens = response.usage.prompt_tokens;
+        outputTokens = response.usage.completion_tokens;
+        reasoningTokens = response.usage.reasoning_tokens;
+        cachedTokens = response.usage.cached_tokens;
+        actualCostUsd = response.actualCostUsd ?? null;
+        estimatedCostUsd = response.estimatedCostUsd ?? null;
+        isFallback = i > 0 || modelUsed !== selectedModel;
+
+        onEvent?.("usage", {
+          requestedModel: selectedModel,
+          actualModel: modelUsed,
+          provider: providerUsed,
+          inputTokens,
+          outputTokens,
+          reasoningTokens,
+          cachedTokens,
+          totalTokens: tokensUsed,
+          actualCostUsd,
+          estimatedCostUsd,
+          durationMs: response.durationMs ?? Date.now() - startTime,
+        });
         break;
       } catch (err) {
         if (signal?.aborted) throw err;
@@ -292,7 +445,7 @@ export async function runSingleAgent(input: SingleAgentInput): Promise<ResearchR
     steps.push(doneStep);
     onStep?.(doneStep);
 
-    const result = buildResultFromMarkdown(finalContent, builtContext.sources, {
+    const result = buildResultFromMarkdown(finalContent, finalBuiltContext.sources, {
       model: modelUsed,
       provider: providerUsed,
       searchProvider,
@@ -304,10 +457,17 @@ export async function runSingleAgent(input: SingleAgentInput): Promise<ResearchR
       isFallback,
       steps,
     });
+    result.metadata.requestedModel = selectedModel;
+    result.metadata.inputTokens = inputTokens;
+    result.metadata.outputTokens = outputTokens;
+    result.metadata.reasoningTokens = reasoningTokens;
+    result.metadata.cachedTokens = cachedTokens;
+    result.metadata.actualCostUsd = actualCostUsd;
+    result.metadata.estimatedCostUsd = estimatedCostUsd;
     if (chatLimitations.length > 0) {
       result.metadata.limitations = chatLimitations;
     }
-    result.metadata.contextBudget = builtContext.budgetReport;
+    result.metadata.contextBudget = finalBuiltContext.budgetReport;
     return result;
   }
 

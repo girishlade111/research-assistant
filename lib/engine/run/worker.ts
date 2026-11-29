@@ -10,6 +10,7 @@ import type {
   SearchMode,
   WorkflowMode,
 } from "../types";
+import type { EditableResearchPlan, ResearchRunConfig } from "../../core/research";
 import { createNewResearchId, runDeepResearchOrchestrator } from "../orchestrator";
 import {
   SHUTDOWN_ABORT_REASON,
@@ -53,7 +54,9 @@ function getActiveJobs(): Map<string, ActiveJobEntry> {
 
 export interface EnqueueResearchJobParams {
   sessionId: string;
+  conversationId?: string;
   idempotencyKey?: string;
+  title?: string;
   query: string;
   workflowMode: WorkflowMode;
   mode: SearchMode;
@@ -61,6 +64,12 @@ export interface EnqueueResearchJobParams {
   webSearchEnabled: boolean;
   files: FileContext[];
   apiKeys: ApiKeys;
+  preset?: string;
+  planDraftId?: string;
+  approvedPlanVersion?: number;
+  approvedPlan?: EditableResearchPlan;
+  researchConfig?: ResearchRunConfig;
+  parentResearchId?: string;
   repository?: ResearchRepository;
 }
 
@@ -120,23 +129,35 @@ export function enqueueResearchJob(params: EnqueueResearchJobParams): {
 
   const now = new Date().toISOString();
   const researchId = createNewResearchId();
+  const effectiveConfig = params.researchConfig ?? params.approvedPlan?.config;
   const run: ResearchRunRecord = {
     id: researchId,
     sessionId: params.sessionId,
+    conversationId: params.conversationId,
     idempotencyKey: params.idempotencyKey,
+    title: params.title,
     query: params.query,
     workflowMode: params.workflowMode,
     mode: params.mode,
+    preset: params.preset ?? effectiveConfig?.preset ?? "deep",
+    planDraftId: params.planDraftId,
+    approvedPlanVersion: params.approvedPlanVersion,
+    parentResearchId: params.parentResearchId,
+    configSnapshotJson: effectiveConfig ? JSON.stringify(effectiveConfig) : undefined,
     selectedModel: params.selectedModel,
     webSearchEnabled: params.webSearchEnabled,
     state: "QUEUED",
     cancelRequested: false,
+    pauseRequested: false,
     createdAt: now,
     updatedAt: now,
   };
 
   repo.createRun(run);
-  const promise = launchWorkerExecution(run, params.files, params.apiKeys, repo);
+  const promise = launchWorkerExecution(run, params.files, params.apiKeys, repo, {
+    approvedPlan: params.approvedPlan,
+    researchConfig: effectiveConfig,
+  });
 
   // Opportunistic retention cleanup
   try {
@@ -152,7 +173,11 @@ export function launchWorkerExecution(
   run: ResearchRunRecord,
   files: FileContext[],
   apiKeys: ApiKeys,
-  repo: ResearchRepository = getResearchRepository()
+  repo: ResearchRepository = getResearchRepository(),
+  extras?: {
+    approvedPlan?: EditableResearchPlan;
+    researchConfig?: ResearchRunConfig;
+  }
 ): Promise<ResearchResult> {
   const activeJobs = getActiveJobs();
   const existing = activeJobs.get(run.id);
@@ -162,6 +187,15 @@ export function launchWorkerExecution(
     throw new ResearchError("Research job is already leased or finished", "worker_failure", {
       retryable: false,
     });
+  }
+
+  let resolvedConfig = extras?.researchConfig;
+  if (!resolvedConfig && run.configSnapshotJson) {
+    try {
+      resolvedConfig = JSON.parse(run.configSnapshotJson) as ResearchRunConfig;
+    } catch {
+      resolvedConfig = undefined;
+    }
   }
 
   const controller = new AbortController();
@@ -188,6 +222,12 @@ export function launchWorkerExecution(
         mode: run.mode,
         selectedModel: run.selectedModel,
         webSearchEnabled: run.webSearchEnabled,
+        preset: run.preset,
+        planDraftId: run.planDraftId,
+        approvedPlanVersion: run.approvedPlanVersion,
+        approvedPlan: extras?.approvedPlan,
+        researchConfig: resolvedConfig,
+        parentResearchId: run.parentResearchId,
         files,
         apiKeys,
         repository: repo,
@@ -206,7 +246,9 @@ export function launchWorkerExecution(
           hub.emitTransient(run.id, type, payload);
         }
       };
-      if (err instanceof ResearchError && err.kind === "research_cancelled") {
+      if (err instanceof ResearchError && Boolean(err.details?.paused)) {
+        safeEmit("done", { researchId: run.id, status: "PAUSED" });
+      } else if (err instanceof ResearchError && err.kind === "research_cancelled") {
         safeEmit("done", { researchId: run.id, status: "CANCELLED" });
       } else if (
         isShutdownAbortSignal(controller.signal) ||
@@ -321,6 +363,13 @@ export function cancelResearchJob(
   repo: ResearchRepository = getResearchRepository()
 ): boolean {
   return triggerCooperativeCancellation(repo, researchId);
+}
+
+export function pauseResearchJob(
+  researchId: string,
+  repo: ResearchRepository = getResearchRepository()
+): boolean {
+  return repo.requestPause(researchId);
 }
 
 export interface StartupRecoveryFailure {

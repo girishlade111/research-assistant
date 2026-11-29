@@ -95,7 +95,7 @@ export async function readSafeErrorSnippet(res: Response): Promise<string> {
 }
 
 export function classifyProviderHttpError(params: {
-  provider: "nvidia" | "openrouter";
+  provider: string;
   model: string;
   status: number;
   retryAfterHeader?: string | null;
@@ -104,7 +104,12 @@ export function classifyProviderHttpError(params: {
   const { provider, model, status, retryAfterHeader, bodyText = "" } = params;
   const lower = bodyText.toLowerCase();
   const retryAfterMs = parseRetryAfterMs(retryAfterHeader);
-  const label = provider === "nvidia" ? "NVIDIA" : "OpenRouter";
+  const label =
+    provider === "nvidia"
+      ? "NVIDIA"
+      : provider === "openrouter"
+        ? "OpenRouter"
+        : provider;
 
   if (status === 401 || status === 403) {
     return new ResearchError(`${label} API key invalid or unauthorized`, "provider_auth", {
@@ -222,7 +227,7 @@ export function classifyProviderHttpError(params: {
 
 export function normalizeThrownProviderError(
   err: unknown,
-  provider: "nvidia" | "openrouter",
+  provider: string,
   model: string,
   externalSignal?: AbortSignal
 ): ResearchError {
@@ -302,7 +307,7 @@ export async function sleepWithAbortSignal(ms: number, signal?: AbortSignal): Pr
 }
 
 export async function consumeProviderSSEStream(params: {
-  provider: "nvidia" | "openrouter";
+  provider: string;
   options: LLMRequestOptions;
   res: Response;
   onChunk: StreamCallback;

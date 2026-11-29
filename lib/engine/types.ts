@@ -26,7 +26,27 @@ export type ResearchKind =
 
 // ── Providers ──────────────────────────────────────────────────
 
-export type ModelProvider = "nvidia" | "openrouter";
+export const SUPPORTED_PROVIDER_IDS = [
+  "openrouter",
+  "nvidia",
+  "openai",
+  "anthropic",
+  "gemini",
+  "deepseek",
+  "groq",
+  "mistral",
+  "together",
+  "xai",
+  "cerebras",
+  "huggingface",
+  "ollama",
+  "lmstudio",
+  "custom_openai",
+] as const;
+
+export type ProviderId = (typeof SUPPORTED_PROVIDER_IDS)[number];
+
+export type ModelProvider = ProviderId;
 
 export type SearchProvider =
   | "searxng"
@@ -49,6 +69,7 @@ export type ResearchState =
   | "REFLECTING"
   | "SYNTHESIZING"
   | "VALIDATING_REPORT"
+  | "PAUSED"
   | "COMPLETED"
   | "PARTIAL"
   | "FAILED"
@@ -158,13 +179,37 @@ export interface CrawledDocument {
 // ── Files ──────────────────────────────────────────────────────
 
 export interface FileContext {
+  attachmentId?: string;
   fileName: string;
   fileType: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  modality?:
+    | "text"
+    | "document"
+    | "spreadsheet"
+    | "presentation"
+    | "image"
+    | "audio"
+    | "video"
+    | "unsupported";
+  processingState?:
+    | "PENDING"
+    | "PROCESSING"
+    | "READY"
+    | "PARTIAL"
+    | "FAILED"
+    | "UNSUPPORTED";
+  inlineDataUrl?: string;
+  width?: number;
+  height?: number;
+  durationSec?: number;
   content: string;
   pageCount?: number;
   processedPages?: number;
   truncated?: boolean;
   truncationReason?: string;
+  warnings?: string[];
 }
 
 // ── Intent, Plan, Questions & Queries ──────────────────────────
@@ -395,32 +440,73 @@ export interface ResolvedModel {
 
 // ── LLM Types ──────────────────────────────────────────────────
 
+export type LLMContentPart =
+  | { type: "text"; text: string }
+  | {
+      type: "image_url";
+      image_url: { url: string; detail?: "auto" | "low" | "high" };
+      mimeType?: string;
+    }
+  | {
+      type: "audio";
+      data: string;
+      mimeType: string;
+      fileName?: string;
+    };
+
+export interface NormalizedToolDeclaration {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+export interface NormalizedToolCall {
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
+  rawArguments?: string;
+}
+
 export interface LLMResponse {
   content: string;
   usage: {
     prompt_tokens: number;
     completion_tokens: number;
+    reasoning_tokens?: number;
+    cached_tokens?: number;
     total_tokens: number;
     estimated?: boolean;
   };
   estimatedCostUsd?: number | null;
+  actualCostUsd?: number | null;
   model_used: string;
+  requested_model?: string;
+  fallback_used?: boolean;
   provider: string;
   durationMs?: number;
+  toolCalls?: NormalizedToolCall[];
 }
 
 export interface LLMMessage {
   role: "system" | "user" | "assistant";
   content: string;
+  parts?: LLMContentPart[];
 }
 
 export interface LLMRequestOptions {
   model: string;
+  provider?: ProviderId;
+  baseUrl?: string;
   messages: LLMMessage[];
   maxTokens: number;
   temperature: number;
+  topP?: number;
+  reasoningEffort?: "none" | "low" | "medium" | "high";
+  reasoningBudgetTokens?: number;
   stream?: boolean;
   jsonMode?: boolean;
+  tools?: NormalizedToolDeclaration[];
+  toolChoice?: "auto" | "none";
   timeoutMs?: number;
   signal?: AbortSignal;
   fetchFn?: typeof fetch;
@@ -445,6 +531,9 @@ export interface ContextBudgetReport {
   modelId: string;
   modelContextWindow: number;
   reservedOutputTokens: number;
+  reasoningBudgetTokens?: number;
+  multimodalTokens?: number;
+  toolSchemaTokens?: number;
   safetyMarginTokens: number;
   availableBudgetTokens: number;
   estimatedTokensUsed: number;
@@ -498,9 +587,12 @@ export interface ResearchResult {
   references: ResearchSource[];
   metadata: {
     researchId?: string;
+    workspaceId?: string;
+    projectId?: string;
     status?: TerminalResearchState;
     partialReason?: string;
     model: string;
+    requestedModel?: string;
     provider: string;
     searchProvider: string;
     isDegradedSearch?: boolean;
@@ -508,6 +600,12 @@ export interface ResearchResult {
     workflowMode: WorkflowMode;
     switchedFromPlanning?: boolean;
     tokensUsed: number;
+    inputTokens?: number;
+    outputTokens?: number;
+    reasoningTokens?: number;
+    cachedTokens?: number;
+    actualCostUsd?: number | null;
+    estimatedCostUsd?: number | null;
     durationMs: number;
     isFallback?: boolean;
     steps?: AgentStepEvent[];
@@ -519,6 +617,11 @@ export interface ResearchResult {
     citationValidation?: CitationValidationSummary;
     qualityGatePassed?: boolean;
     qualityNotes?: string[];
+    terminationReason?: string;
+    preset?: string;
+    planDraftId?: string;
+    approvedPlanVersion?: number;
+    parentResearchId?: string;
     contextBudget?: ContextBudgetReport;
     generatedAt?: string;
     query?: string;
@@ -528,15 +631,23 @@ export interface ResearchResult {
 // ── SSE Event Envelope ─────────────────────────────────────────
 
 export type ResearchSSEEventType =
+  | "generation_started"
   | "status"
   | "step"
   | "token"
+  | "reasoning_status"
+  | "tool_call"
+  | "tool_result"
+  | "usage"
+  | "context_warning"
+  | "model_fallback"
   | "workflow_mode"
   | "result"
   | "error"
   | "done"
   | "research_created"
   | "plan"
+  | "task_updated"
   | "query_started"
   | "query_completed"
   | "source_found"
@@ -552,6 +663,7 @@ export type ResearchSSEEventType =
   | "budget"
   | "report_started"
   | "warning"
+  | "research_paused"
   | "research_cancelled"
   | "research_partial";
 
@@ -568,16 +680,29 @@ export interface ResearchEventEnvelope<T = unknown> {
 export interface ResearchRunRecord {
   id: string;
   sessionId: string;
+  workspaceId?: string;
+  projectId?: string;
+  conversationId?: string;
   idempotencyKey?: string;
+  title?: string;
   query: string;
   workflowMode: WorkflowMode;
   mode: SearchMode;
+  preset?: string;
+  planDraftId?: string;
+  approvedPlanVersion?: number;
+  parentResearchId?: string;
+  configSnapshotJson?: string;
+  terminationReason?: string;
   selectedModel: string;
   webSearchEnabled: boolean;
   state: ResearchState;
   workerId?: string;
   leaseExpiresAt?: string;
   cancelRequested: boolean;
+  pauseRequested?: boolean;
+  bookmarked?: boolean;
+  archived?: boolean;
   errorCode?: string;
   errorMessage?: string;
   partialReason?: string;
@@ -599,6 +724,8 @@ export interface ResearchCheckpointRecord {
 export interface ApiKeys {
   nvidiaKey?: string;
   openrouterKey?: string;
+  providerKeys?: Partial<Record<ProviderId, string>>;
+  providerBaseUrls?: Partial<Record<ProviderId, string>>;
 }
 
 export interface SingleAgentInput {
@@ -608,6 +735,22 @@ export interface SingleAgentInput {
   workflowMode: WorkflowMode;
   mode: SearchMode;
   selectedModel?: string;
+  routingStrategy?: "manual" | "auto" | "fast" | "balanced" | "reasoning" | "free_only";
+  systemInstruction?: string;
+  generationSettings?: {
+    temperature?: number;
+    topP?: number;
+    maxOutputTokens?: number;
+    reasoningEffort?: "none" | "low" | "medium" | "high";
+    reasoningBudgetTokens?: number;
+    responseLength?: "concise" | "balanced" | "detailed";
+    responseLanguage?: string;
+    responseStyle?: "neutral" | "technical" | "academic" | "executive";
+    structuredOutput?: boolean;
+    streaming?: boolean;
+    allowFallback?: boolean;
+  };
+  tools?: NormalizedToolDeclaration[];
   webSearchEnabled?: boolean;
   files?: FileContext[];
   conversationHistory?: LLMMessage[];
@@ -642,6 +785,10 @@ export interface ResponseSection {
 export interface ChatMessage {
   id: string;
   researchId?: string;
+  parentMessageId?: string;
+  branchId?: string;
+  isActiveBranch?: boolean;
+  editedAt?: string;
   role: "user" | "assistant";
   timestamp: number;
 

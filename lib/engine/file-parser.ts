@@ -1,17 +1,33 @@
+import {
+  classifyAttachmentFormat,
+  type AttachmentModality,
+  type AttachmentProcessingState,
+} from "../core/attachments";
+
 export interface ParsedFile {
+  attachmentId?: string;
   fileName: string;
   fileType: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  modality?: AttachmentModality;
+  processingState?: AttachmentProcessingState;
+  inlineDataUrl?: string;
+  width?: number;
+  height?: number;
   content: string;
   pageCount?: number;
   processedPages?: number;
   truncated?: boolean;
   truncationReason?: string;
+  warnings?: string[];
 }
 
 export const FILE_LIMITS = {
   maxGeneralBytes: 20 * 1024 * 1024, // 20 MB
   maxPdfBytes: 10 * 1024 * 1024, // 10 MB
   maxImageBytes: 10 * 1024 * 1024, // 10 MB
+  maxInlineImageBytes: 4 * 1024 * 1024, // 4 MB native vision payload budget
   maxPdfPages: 40,
   pdfParseTimeoutMs: 15_000,
   ocrTimeoutMs: 20_000,
@@ -20,30 +36,6 @@ export const FILE_LIMITS = {
   maxExtractedChars: 120_000,
   maxConcurrentParses: 2,
 } as const;
-
-const ALLOWED_EXTENSIONS = new Set([
-  "pdf",
-  "doc",
-  "docx",
-  "csv",
-  "txt",
-  "md",
-  "json",
-  "png",
-  "jpg",
-  "jpeg",
-]);
-
-const ALLOWED_MIME_PREFIXES = [
-  "application/pdf",
-  "application/msword",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  "text/",
-  "application/json",
-  "application/csv",
-  "image/png",
-  "image/jpeg",
-];
 
 let activeParses = 0;
 const waitQueue: Array<() => void> = [];
@@ -180,64 +172,154 @@ function clampExtractedText(
   };
 }
 
-export async function parseFile(file: File): Promise<ParsedFile> {
+const TEXT_LIKE_EXTENSIONS = new Set([
+  "txt",
+  "md",
+  "json",
+  "html",
+  "xml",
+  "yaml",
+  "yml",
+  "ts",
+  "tsx",
+  "js",
+  "py",
+]);
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  if (typeof Buffer !== "undefined") {
+    return Buffer.from(bytes).toString("base64");
+  }
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+export async function parseFile(
+  file: File,
+  options?: { enableImageOcrFallback?: boolean }
+): Promise<ParsedFile> {
   const safeName = sanitizeAttachmentFilename(file.name);
-  const extension = safeName.split(".").pop()?.toLowerCase() || "";
-  if (!ALLOWED_EXTENSIONS.has(extension)) {
+  const capability = classifyAttachmentFormat(safeName, file.type);
+  const extension = capability.extension;
+
+  if (!capability.uploadSupported || capability.unsupported) {
     throw new Error(`Unsupported file type: ${extension || "unknown"}`);
   }
 
-  if (file.type) {
+  if (file.type && capability.mimeTypes.length > 0) {
     const mimeLower = file.type.toLowerCase();
-    const mimeOk = ALLOWED_MIME_PREFIXES.some((prefix) => mimeLower.startsWith(prefix));
+    const mimeOk =
+      capability.mimeTypes.some((prefix) => mimeLower.startsWith(prefix)) ||
+      (capability.modality === "text" && mimeLower.startsWith("text/"));
     if (!mimeOk) {
       throw new Error(`Unsupported MIME type: ${file.type}`);
     }
   }
 
-  const maxBytes =
-    extension === "pdf"
-      ? FILE_LIMITS.maxPdfBytes
-      : ["png", "jpg", "jpeg"].includes(extension)
-        ? FILE_LIMITS.maxImageBytes
-        : FILE_LIMITS.maxGeneralBytes;
-
   if (file.size <= 0) {
     throw new Error(`File "${safeName}" is empty`);
   }
-  if (file.size > maxBytes) {
+  if (file.size > capability.maxBytes) {
     throw new Error(
-      `File "${safeName}" exceeds maximum allowed size (${Math.round(maxBytes / (1024 * 1024))} MB)`
+      `File "${safeName}" exceeds maximum allowed size (${Math.round(capability.maxBytes / (1024 * 1024))} MB)`
     );
   }
 
   return withParseConcurrency(async () => {
     let rawContent = "";
-    let extraMeta: Omit<ParsedFile, "fileName" | "fileType" | "content"> = {};
+    let extraMeta: Omit<ParsedFile, "fileName" | "fileType" | "content"> = {
+      mimeType: file.type || capability.mimeTypes[0] || "application/octet-stream",
+      sizeBytes: file.size,
+      modality: capability.modality,
+      processingState: "READY",
+    };
 
     if (extension === "pdf") {
       const pdfRes = await parsePDF(file);
       rawContent = pdfRes.content;
       extraMeta = {
+        ...extraMeta,
         pageCount: pdfRes.pageCount,
         processedPages: pdfRes.processedPages,
         truncated: pdfRes.truncated,
         truncationReason: pdfRes.truncationReason,
+        processingState: pdfRes.truncated ? "PARTIAL" : "READY",
       };
     } else if (["doc", "docx"].includes(extension)) {
       rawContent = await parseWord(file);
     } else if (extension === "csv") {
       rawContent = await parseCSV(file);
-    } else if (["txt", "md", "json"].includes(extension)) {
-      rawContent = await parseText(file);
-    } else {
-      rawContent = await parseImageOCR(file);
+    } else if (extension === "rtf") {
+      const raw = await parseText(file);
+      rawContent = raw
+        .replace(/\\[a-z]+\d*\s?/gi, " ")
+        .replace(/[{}]/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+    } else if (TEXT_LIKE_EXTENSIONS.has(extension)) {
+      const raw = await parseText(file);
+      rawContent =
+        extension === "html"
+          ? raw
+              .replace(/<script[\s\S]*?<\/script>/gi, "")
+              .replace(/<style[\s\S]*?<\/style>/gi, "")
+              .replace(/<[^>]+>/g, " ")
+              .replace(/\s+/g, " ")
+              .trim()
+          : raw;
+    } else if (extension === "xlsx" || extension === "pptx") {
+      // OOXML parsing runs safely via server /api/attachments using bounded node:zlib extraction
+      rawContent = `[Server extraction queued for ${safeName}]`;
+      extraMeta.processingState = "PENDING";
+    } else if (capability.modality === "image") {
+      const buf = new Uint8Array(await file.arrayBuffer());
+      let dims: { width?: number; height?: number } = {};
+      if (extension === "png" || extension === "jpg" || extension === "jpeg") {
+        const verified = validateImageBufferDimensions(buf);
+        dims = { width: verified.width, height: verified.height };
+      }
+      const mime = file.type || capability.mimeTypes[0] || "image/png";
+      if (buf.byteLength <= FILE_LIMITS.maxInlineImageBytes) {
+        extraMeta.inlineDataUrl = `data:${mime};base64,${uint8ToBase64(buf)}`;
+      } else {
+        extraMeta.warnings = [
+          `Image "${safeName}" (${Math.round(buf.byteLength / (1024 * 1024))} MB) exceeds ${Math.round(FILE_LIMITS.maxInlineImageBytes / (1024 * 1024))} MB inline vision cap.`,
+        ];
+      }
+      extraMeta.width = dims.width;
+      extraMeta.height = dims.height;
+
+      // Never silently replace native vision with OCR; only run OCR if explicitly requested for fallback
+      if (
+        options?.enableImageOcrFallback &&
+        (extension === "png" || extension === "jpg" || extension === "jpeg")
+      ) {
+        rawContent = await parseImageOCR(file);
+      }
+    } else if (capability.modality === "audio") {
+      extraMeta.processingState = "PARTIAL";
+      extraMeta.warnings = [capability.notes];
+    } else if (capability.modality === "video") {
+      extraMeta.processingState = "UNSUPPORTED";
+      extraMeta.warnings = [capability.notes];
     }
 
     const clamped = clampExtractedText(rawContent, extraMeta);
     return {
       fileName: safeName,
       fileType: file.type || extension,
+      mimeType: extraMeta.mimeType,
+      sizeBytes: extraMeta.sizeBytes,
+      modality: extraMeta.modality,
+      processingState: clamped.truncated ? "PARTIAL" : extraMeta.processingState,
+      ...(extraMeta.inlineDataUrl ? { inlineDataUrl: extraMeta.inlineDataUrl } : {}),
+      ...(extraMeta.width !== undefined ? { width: extraMeta.width } : {}),
+      ...(extraMeta.height !== undefined ? { height: extraMeta.height } : {}),
+      ...(extraMeta.warnings ? { warnings: extraMeta.warnings } : {}),
       content: clamped.content,
       ...(clamped.pageCount !== undefined ? { pageCount: clamped.pageCount } : {}),
       ...(clamped.processedPages !== undefined ? { processedPages: clamped.processedPages } : {}),
@@ -344,6 +426,10 @@ async function parseCSV(file: File): Promise<string> {
 
 async function parseText(file: File): Promise<string> {
   return await file.text();
+}
+
+export async function runImageOcrFallback(file: File): Promise<string> {
+  return parseImageOCR(file);
 }
 
 async function parseImageOCR(file: File): Promise<string> {

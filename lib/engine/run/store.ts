@@ -36,7 +36,14 @@ export interface ResearchRepository extends DailyCapChecker {
   listRunsBySession(sessionId: string, limit?: number): ResearchRunRecord[];
   listRunsBySessionPage(
     sessionId: string,
-    options?: { limit?: number; cursor?: string }
+    options?: {
+      limit?: number;
+      cursor?: string;
+      status?: ResearchState;
+      search?: string;
+      bookmarkedOnly?: boolean;
+      includeArchived?: boolean;
+    }
   ): { runs: ResearchRunRecord[]; nextCursor: string | null };
   updateRunState(
     researchId: string,
@@ -44,7 +51,18 @@ export interface ResearchRepository extends DailyCapChecker {
     updates?: Partial<
       Pick<
         ResearchRunRecord,
-        "workerId" | "leaseExpiresAt" | "cancelRequested" | "errorCode" | "errorMessage" | "partialReason" | "completedAt"
+        | "workerId"
+        | "leaseExpiresAt"
+        | "cancelRequested"
+        | "pauseRequested"
+        | "terminationReason"
+        | "title"
+        | "bookmarked"
+        | "archived"
+        | "errorCode"
+        | "errorMessage"
+        | "partialReason"
+        | "completedAt"
       >
     >
   ): void;
@@ -52,6 +70,8 @@ export interface ResearchRepository extends DailyCapChecker {
   isLeaseOwner(researchId: string, workerId: string): boolean;
   requestCancel(researchId: string): boolean;
   isCancelRequested(researchId: string): boolean;
+  requestPause(researchId: string): boolean;
+  isPauseRequested(researchId: string): boolean;
   listStaleRuns(nowIso: string): ResearchRunRecord[];
 
   savePlan(researchId: string, plan: ResearchPlan): void;
@@ -69,8 +89,12 @@ export interface ResearchRepository extends DailyCapChecker {
   getEvidenceList(researchId: string): Evidence[];
 
   saveClaims(researchId: string, claims: ResearchClaim[]): void;
+  getClaims(researchId: string): ResearchClaim[];
   saveVerificationResults(researchId: string, results: SemanticVerificationResult[]): void;
+  getVerificationResults(researchId: string): SemanticVerificationResult[];
   saveContradictions(researchId: string, contradictions: ContradictionRecord[]): void;
+  getContradictions(researchId: string): ContradictionRecord[];
+  deleteRun(researchId: string, sessionId: string): boolean;
 
   appendEvent(
     researchId: string,
@@ -99,16 +123,30 @@ function mapRunRow(row: Record<string, unknown>): ResearchRunRecord {
   return {
     id: String(row.id),
     sessionId: String(row.session_id),
+    conversationId: row.conversation_id ? String(row.conversation_id) : undefined,
     idempotencyKey: row.idempotency_key ? String(row.idempotency_key) : undefined,
+    title: row.title ? String(row.title) : undefined,
     query: String(row.query),
     workflowMode: String(row.workflow_mode) as ResearchRunRecord["workflowMode"],
     mode: String(row.mode) as ResearchRunRecord["mode"],
+    preset: row.preset ? String(row.preset) : undefined,
+    planDraftId: row.plan_draft_id ? String(row.plan_draft_id) : undefined,
+    approvedPlanVersion:
+      row.approved_plan_version !== null && row.approved_plan_version !== undefined
+        ? Number(row.approved_plan_version)
+        : undefined,
+    parentResearchId: row.parent_research_id ? String(row.parent_research_id) : undefined,
+    configSnapshotJson: row.config_snapshot_json ? String(row.config_snapshot_json) : undefined,
+    terminationReason: row.termination_reason ? String(row.termination_reason) : undefined,
     selectedModel: String(row.selected_model),
     webSearchEnabled: Boolean(row.web_search_enabled),
     state: String(row.state) as ResearchState,
     workerId: row.worker_id ? String(row.worker_id) : undefined,
     leaseExpiresAt: row.lease_expires_at ? String(row.lease_expires_at) : undefined,
     cancelRequested: Boolean(row.cancel_requested),
+    pauseRequested: row.pause_requested ? Boolean(row.pause_requested) : false,
+    bookmarked: row.bookmarked ? Boolean(row.bookmarked) : false,
+    archived: row.archived ? Boolean(row.archived) : false,
     errorCode: row.error_code ? String(row.error_code) : undefined,
     errorMessage: row.error_message ? String(row.error_message) : undefined,
     partialReason: row.partial_reason ? String(row.partial_reason) : undefined,
@@ -158,24 +196,37 @@ export class SqliteResearchRepository implements ResearchRepository {
     this.db
       .prepare(
         `INSERT INTO research_runs (
-          id, session_id, idempotency_key, query, workflow_mode, mode, selected_model,
-          web_search_enabled, state, worker_id, lease_expires_at, cancel_requested,
+          id, session_id, conversation_id, idempotency_key, title, query, workflow_mode, mode,
+          preset, plan_draft_id, approved_plan_version, parent_research_id, config_snapshot_json,
+          termination_reason, selected_model, web_search_enabled, state, worker_id, lease_expires_at,
+          cancel_requested, pause_requested, bookmarked, archived,
           error_code, error_message, partial_reason, created_at, updated_at, completed_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         run.id,
         run.sessionId,
+        run.conversationId ?? null,
         run.idempotencyKey ?? null,
+        run.title ?? null,
         run.query,
         run.workflowMode,
         run.mode,
+        run.preset ?? "deep",
+        run.planDraftId ?? null,
+        run.approvedPlanVersion ?? null,
+        run.parentResearchId ?? null,
+        run.configSnapshotJson ?? null,
+        run.terminationReason ?? null,
         run.selectedModel,
         run.webSearchEnabled ? 1 : 0,
         run.state,
         run.workerId ?? null,
         run.leaseExpiresAt ?? null,
         run.cancelRequested ? 1 : 0,
+        run.pauseRequested ? 1 : 0,
+        run.bookmarked ? 1 : 0,
+        run.archived ? 1 : 0,
         run.errorCode ?? null,
         run.errorMessage ?? null,
         run.partialReason ?? null,
@@ -210,7 +261,14 @@ export class SqliteResearchRepository implements ResearchRepository {
 
   listRunsBySessionPage(
     sessionId: string,
-    options?: { limit?: number; cursor?: string }
+    options?: {
+      limit?: number;
+      cursor?: string;
+      status?: ResearchState;
+      search?: string;
+      bookmarkedOnly?: boolean;
+      includeArchived?: boolean;
+    }
   ): { runs: ResearchRunRecord[]; nextCursor: string | null } {
     const safeLimit = Math.max(1, Math.min(100, options?.limit ?? 30));
     let cursorCreatedAt: string | null = null;
@@ -236,24 +294,38 @@ export class SqliteResearchRepository implements ResearchRepository {
       cursorId = decoded.id;
     }
 
-    const rows = cursorCreatedAt && cursorId
-      ? this.db
-          .prepare(
-            `SELECT * FROM research_runs
-             WHERE session_id = ?
-               AND (created_at < ? OR (created_at = ? AND id < ?))
-             ORDER BY created_at DESC, id DESC
-             LIMIT ?`
-          )
-          .all(sessionId, cursorCreatedAt, cursorCreatedAt, cursorId, safeLimit + 1)
-      : this.db
-          .prepare(
-            `SELECT * FROM research_runs
-             WHERE session_id = ?
-             ORDER BY created_at DESC, id DESC
-             LIMIT ?`
-          )
-          .all(sessionId, safeLimit + 1);
+    const clauses: string[] = ["session_id = ?"];
+    const params: Array<string | number> = [sessionId];
+
+    if (!options?.includeArchived) {
+      clauses.push("COALESCE(archived, 0) = 0");
+    }
+    if (options?.bookmarkedOnly) {
+      clauses.push("COALESCE(bookmarked, 0) = 1");
+    }
+    if (options?.status) {
+      clauses.push("state = ?");
+      params.push(options.status);
+    }
+    if (options?.search?.trim()) {
+      clauses.push("(LOWER(query) LIKE ? OR LOWER(COALESCE(title, '')) LIKE ?)");
+      const like = `%${options.search.trim().toLowerCase()}%`;
+      params.push(like, like);
+    }
+    if (cursorCreatedAt && cursorId) {
+      clauses.push("(created_at < ? OR (created_at = ? AND id < ?))");
+      params.push(cursorCreatedAt, cursorCreatedAt, cursorId);
+    }
+
+    params.push(safeLimit + 1);
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM research_runs
+         WHERE ${clauses.join(" AND ")}
+         ORDER BY created_at DESC, id DESC
+         LIMIT ?`
+      )
+      .all(...params);
 
     const mapped = rows.map(mapRunRow);
     const hasMore = mapped.length > safeLimit;
@@ -275,7 +347,18 @@ export class SqliteResearchRepository implements ResearchRepository {
     updates?: Partial<
       Pick<
         ResearchRunRecord,
-        "workerId" | "leaseExpiresAt" | "cancelRequested" | "errorCode" | "errorMessage" | "partialReason" | "completedAt"
+        | "workerId"
+        | "leaseExpiresAt"
+        | "cancelRequested"
+        | "pauseRequested"
+        | "terminationReason"
+        | "title"
+        | "bookmarked"
+        | "archived"
+        | "errorCode"
+        | "errorMessage"
+        | "partialReason"
+        | "completedAt"
       >
     >
   ): void {
@@ -289,6 +372,11 @@ export class SqliteResearchRepository implements ResearchRepository {
           worker_id = ?,
           lease_expires_at = ?,
           cancel_requested = ?,
+          pause_requested = ?,
+          termination_reason = ?,
+          title = ?,
+          bookmarked = ?,
+          archived = ?,
           error_code = ?,
           error_message = ?,
           partial_reason = ?,
@@ -305,6 +393,31 @@ export class SqliteResearchRepository implements ResearchRepository {
             ? 1
             : 0
           : current.cancelRequested
+            ? 1
+            : 0,
+        updates?.pauseRequested !== undefined
+          ? updates.pauseRequested
+            ? 1
+            : 0
+          : current.pauseRequested
+            ? 1
+            : 0,
+        updates?.terminationReason !== undefined
+          ? (updates.terminationReason ?? null)
+          : (current.terminationReason ?? null),
+        updates?.title !== undefined ? (updates.title ?? null) : (current.title ?? null),
+        updates?.bookmarked !== undefined
+          ? updates.bookmarked
+            ? 1
+            : 0
+          : current.bookmarked
+            ? 1
+            : 0,
+        updates?.archived !== undefined
+          ? updates.archived
+            ? 1
+            : 0
+          : current.archived
             ? 1
             : 0,
         updates?.errorCode !== undefined ? (updates.errorCode ?? null) : (current.errorCode ?? null),
@@ -366,11 +479,30 @@ export class SqliteResearchRepository implements ResearchRepository {
     return Boolean(row?.cancel_requested);
   }
 
+  requestPause(researchId: string): boolean {
+    const now = new Date().toISOString();
+    const res = this.db
+      .prepare(
+        `UPDATE research_runs
+         SET pause_requested = 1, updated_at = ?
+         WHERE id = ? AND state NOT IN ('COMPLETED', 'PARTIAL', 'FAILED', 'CANCELLED', 'PAUSED')`
+      )
+      .run(now, researchId);
+    return Number(res.changes) > 0;
+  }
+
+  isPauseRequested(researchId: string): boolean {
+    const row = this.db
+      .prepare("SELECT pause_requested FROM research_runs WHERE id = ?")
+      .get(researchId);
+    return Boolean(row?.pause_requested);
+  }
+
   listStaleRuns(nowIso: string): ResearchRunRecord[] {
     const rows = this.db
       .prepare(
         `SELECT * FROM research_runs
-         WHERE state NOT IN ('COMPLETED', 'PARTIAL', 'FAILED', 'CANCELLED')
+         WHERE state NOT IN ('PAUSED', 'COMPLETED', 'PARTIAL', 'FAILED', 'CANCELLED')
            AND (lease_expires_at IS NULL OR lease_expires_at < ?)`
       )
       .all(nowIso);
@@ -637,6 +769,34 @@ export class SqliteResearchRepository implements ResearchRepository {
         stmt.run(researchId, r.claimId, r.verdict, r.explanation, JSON.stringify(r));
       }
     });
+  }
+
+  getClaims(researchId: string): ResearchClaim[] {
+    const rows = this.db
+      .prepare("SELECT claim_json FROM claims WHERE research_id = ? ORDER BY rowid ASC")
+      .all(researchId);
+    return rows.map((r) => JSON.parse(String(r.claim_json)) as ResearchClaim);
+  }
+
+  getVerificationResults(researchId: string): SemanticVerificationResult[] {
+    const rows = this.db
+      .prepare("SELECT result_json FROM verification_results WHERE research_id = ? ORDER BY rowid ASC")
+      .all(researchId);
+    return rows.map((r) => JSON.parse(String(r.result_json)) as SemanticVerificationResult);
+  }
+
+  getContradictions(researchId: string): ContradictionRecord[] {
+    const rows = this.db
+      .prepare("SELECT contradiction_json FROM contradictions WHERE research_id = ? ORDER BY rowid ASC")
+      .all(researchId);
+    return rows.map((r) => JSON.parse(String(r.contradiction_json)) as ContradictionRecord);
+  }
+
+  deleteRun(researchId: string, sessionId: string): boolean {
+    const res = this.db
+      .prepare("DELETE FROM research_runs WHERE id = ? AND session_id = ?")
+      .run(researchId, sessionId);
+    return Number(res.changes) > 0;
   }
 
   saveContradictions(researchId: string, contradictions: ContradictionRecord[]): void {
@@ -931,6 +1091,10 @@ export class SqliteResearchRepository implements ResearchRepository {
         error: err instanceof Error ? err.message : String(err),
       };
     }
+  }
+
+  getDatabaseHandle(): DatabaseSync {
+    return this.db;
   }
 
   close(): void {

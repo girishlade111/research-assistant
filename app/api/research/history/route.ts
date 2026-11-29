@@ -3,6 +3,7 @@ import { getResearchRepository } from "@/lib/engine/run/store";
 import { authenticateRequest, attachSessionCookie } from "@/lib/engine/security/access";
 import { errorJsonResponse } from "@/lib/engine/api/validation";
 import { ResearchError } from "@/lib/engine/errors";
+import type { ResearchState } from "@/lib/engine/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,10 +23,21 @@ export async function GET(req: Request) {
     }
     const limit = Math.max(1, Math.min(100, parsedLimit || 30));
     const cursor = url.searchParams.get("cursor")?.trim() || undefined;
+    const status = (url.searchParams.get("status")?.trim() || undefined) as ResearchState | undefined;
+    const search = url.searchParams.get("search")?.trim() || undefined;
+    const bookmarkedOnly = url.searchParams.get("bookmarked") === "true";
+    const includeArchived = url.searchParams.get("archived") === "true";
 
     let page: ReturnType<typeof repo.listRunsBySessionPage>;
     try {
-      page = repo.listRunsBySessionPage(access.sessionId, { limit, cursor });
+      page = repo.listRunsBySessionPage(access.sessionId, {
+        limit,
+        cursor,
+        status,
+        search,
+        bookmarkedOnly,
+        includeArchived,
+      });
     } catch (err) {
       if (err instanceof Error && err.message === "INVALID_HISTORY_CURSOR") {
         throw new ResearchError("Invalid history cursor", "invalid_request", {
@@ -38,11 +50,18 @@ export async function GET(req: Request) {
 
     const runs = page.runs.map((r) => ({
       id: r.id,
+      title: r.title,
       query: r.query,
       workflowMode: r.workflowMode,
       mode: r.mode,
+      preset: r.preset,
+      planDraftId: r.planDraftId,
+      parentResearchId: r.parentResearchId,
       selectedModel: r.selectedModel,
       state: r.state,
+      terminationReason: r.terminationReason,
+      bookmarked: Boolean(r.bookmarked),
+      archived: Boolean(r.archived),
       partialReason: r.partialReason,
       createdAt: r.createdAt,
       updatedAt: r.updatedAt,

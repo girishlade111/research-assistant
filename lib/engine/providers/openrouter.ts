@@ -23,6 +23,29 @@ function buildHeaders(apiKey: string): Record<string, string> {
   };
 }
 
+function serializeMessages(messages: LLMRequestOptions["messages"]) {
+  return messages.map((msg) => {
+    if (!msg.parts || msg.parts.length === 0) {
+      return { role: msg.role, content: msg.content };
+    }
+    const parts: Array<Record<string, unknown>> = [];
+    for (const part of msg.parts) {
+      if (part.type === "text") {
+        parts.push({ type: "text", text: part.text });
+      } else if (part.type === "image_url") {
+        parts.push({
+          type: "image_url",
+          image_url: { url: part.image_url.url, detail: part.image_url.detail ?? "auto" },
+        });
+      }
+    }
+    return {
+      role: msg.role,
+      content: parts.length > 0 ? parts : msg.content,
+    };
+  });
+}
+
 function buildBody(options: LLMRequestOptions) {
   const model = findModel(options.model);
   const supportsJson = model?.supports_json_mode ?? false;
@@ -31,17 +54,30 @@ function buildBody(options: LLMRequestOptions) {
   // so internal thinking does not consume the entire token budget or timeout fast chat/planning.
   const shouldBoundReasoning =
     options.jsonMode || maxTokens <= 1024 || model?.type !== "reasoning";
-  const reasoningBound = shouldBoundReasoning
-    ? { reasoning: { max_tokens: Math.max(32, Math.min(384, Math.floor(maxTokens * 0.2))) } }
-    : {};
+  const reasoningBound =
+    options.reasoningBudgetTokens !== undefined && options.reasoningBudgetTokens > 0
+      ? { reasoning: { max_tokens: options.reasoningBudgetTokens } }
+      : shouldBoundReasoning
+        ? { reasoning: { max_tokens: Math.max(32, Math.min(384, Math.floor(maxTokens * 0.2))) } }
+        : {};
   return {
     model: options.model,
-    messages: options.messages,
+    messages: serializeMessages(options.messages),
     max_tokens: maxTokens,
     temperature: options.temperature,
+    ...(typeof options.topP === "number" ? { top_p: options.topP } : {}),
     stream: options.stream ?? false,
     ...reasoningBound,
     ...(options.jsonMode && supportsJson ? { response_format: { type: "json_object" } } : {}),
+    ...(options.tools && options.tools.length > 0
+      ? {
+          tools: options.tools.map((t) => ({
+            type: "function",
+            function: { name: t.name, description: t.description, parameters: t.inputSchema },
+          })),
+          ...(options.toolChoice ? { tool_choice: options.toolChoice } : {}),
+        }
+      : {}),
   };
 }
 

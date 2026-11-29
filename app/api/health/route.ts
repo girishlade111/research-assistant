@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { buildCapabilityRegistry } from "@/lib/core/capabilities";
+import { getEngineEnvConfig } from "@/lib/engine/config";
 import { getResearchRepository } from "@/lib/engine/run/store";
 import { checkSearxngHealth } from "@/lib/engine/search/searxng";
 import { checkCrawl4AIHealth } from "@/lib/engine/fetch/crawl4ai";
@@ -53,6 +55,17 @@ export async function GET(req?: Request) {
     fileProcessing: true,
   };
 
+  const env = getEngineEnvConfig();
+  const capabilityRegistry = buildCapabilityRegistry({
+    databaseReady: dbHealth.healthy,
+    recoveryOk: recovery.ok,
+    anyProviderConfigured: providers.anyConfigured,
+    searxngReady: searxng.healthy,
+    crawl4aiReady: crawl4ai.healthy,
+    egressProxyReady: !env.crawlRequireEgressProxy || Boolean(env.egressProxyUrl),
+    crawlRequireEgressProxy: env.crawlRequireEgressProxy,
+  });
+
   // Core app readiness requires DB, recovery, and at least one AI provider.
   // Unavailable Crawl4AI/SearXNG degrades deepResearch/search without taking down normal chat.
   const coreReady = dbHealth.healthy && recovery.ok && providers.anyConfigured;
@@ -82,6 +95,7 @@ export async function GET(req?: Request) {
       readiness: coreReady,
       timestamp,
       capabilities,
+      capabilityRegistry,
       configValid: envValidation.ok,
       recovery: {
         ok: recovery.ok,

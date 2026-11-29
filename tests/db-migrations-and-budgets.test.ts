@@ -72,19 +72,24 @@ describe("Phase 0L & 0M: SQLite Migrations, Backup/Restore, Archive Retention & 
       },
     ];
 
-    expect(() => applySchemaMigrations(db, failingMigrations)).toThrow(/Migration v3/i);
-    // Version remains at LATEST_SCHEMA_VERSION and partial table was rolled back
-    const ver = db.prepare("PRAGMA user_version").get() as { user_version: number };
-    expect(ver.user_version).toBe(LATEST_SCHEMA_VERSION);
-    const partial = db
-      .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='temp_partial'")
-      .get();
-    expect(partial).toBeUndefined();
+    try {
+      expect(() => applySchemaMigrations(db, failingMigrations)).toThrow(
+        new RegExp(`Migration v${LATEST_SCHEMA_VERSION + 1}`, "i")
+      );
+      // Version remains at LATEST_SCHEMA_VERSION and partial table was rolled back
+      const ver = db.prepare("PRAGMA user_version").get() as { user_version: number };
+      expect(ver.user_version).toBe(LATEST_SCHEMA_VERSION);
+      const partial = db
+        .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='temp_partial'")
+        .get();
+      expect(partial).toBeUndefined();
 
-    // Simulate future schema version > known max
-    db.exec(`PRAGMA user_version = ${LATEST_SCHEMA_VERSION + 5}`);
-    expect(() => applySchemaMigrations(db, SCHEMA_MIGRATIONS)).toThrow(/newer than supported/i);
-    db.close();
+      // Simulate future schema version > known max
+      db.exec(`PRAGMA user_version = ${LATEST_SCHEMA_VERSION + 5}`);
+      expect(() => applySchemaMigrations(db, SCHEMA_MIGRATIONS)).toThrow(/newer than supported/i);
+    } finally {
+      db.close();
+    }
   });
 
   it("performs WAL-safe backup, verifies integrity, and restores synthetic database without data loss", () => {

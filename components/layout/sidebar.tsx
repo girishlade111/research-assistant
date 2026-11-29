@@ -3,8 +3,14 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import Link from "next/link";
 import {
+  Archive,
+  ArchiveRestore,
+  Check,
+  CopyPlus,
+  Download,
   PanelLeftClose,
   PanelLeft,
+  Pencil,
   SquarePen,
   Trash2,
   Search,
@@ -13,6 +19,7 @@ import {
 import { motion, AnimatePresence } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { BrandMark } from "@/components/brand-mark";
+import type { ConversationSummary } from "@/lib/core/contracts";
 import type { HistoryEntry } from "@/hooks/use-cache";
 
 interface SidebarProps {
@@ -20,6 +27,16 @@ interface SidebarProps {
   onClose: () => void;
   isMobile: boolean;
   onNewThread: () => void;
+  conversations?: ConversationSummary[];
+  archivedConversations?: ConversationSummary[];
+  activeConversationId?: string | null;
+  onSelectConversation?: (conv: ConversationSummary) => void;
+  onRenameConversation?: (id: string, title: string) => Promise<boolean>;
+  onArchiveConversation?: (id: string) => Promise<boolean>;
+  onRestoreConversation?: (id: string) => Promise<boolean>;
+  onDuplicateConversation?: (id: string) => Promise<void>;
+  onExportConversation?: (id: string, format: "markdown" | "json") => Promise<void>;
+  onDeleteConversation?: (id: string) => Promise<boolean>;
   history: HistoryEntry[];
   onSelectHistory: (entry: HistoryEntry) => void;
   onClearHistory: () => void;
@@ -32,6 +49,16 @@ export function Sidebar({
   onClose,
   isMobile,
   onNewThread,
+  conversations = [],
+  archivedConversations = [],
+  activeConversationId,
+  onSelectConversation,
+  onRenameConversation,
+  onArchiveConversation,
+  onRestoreConversation,
+  onDuplicateConversation,
+  onExportConversation,
+  onDeleteConversation,
   history,
   onSelectHistory,
   onClearHistory,
@@ -39,7 +66,10 @@ export function Sidebar({
   activeQuery,
 }: SidebarProps) {
   const [historySearch, setHistorySearch] = useState("");
+  const [showArchived, setShowArchived] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState("");
   const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -58,7 +88,7 @@ export function Sidebar({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [open, isMobile, onClose]);
 
-  const handleSelect = useCallback(
+  const handleSelectLegacy = useCallback(
     (entry: HistoryEntry) => {
       onSelectHistory(entry);
       if (isMobile) onClose();
@@ -66,7 +96,7 @@ export function Sidebar({
     [onSelectHistory, isMobile, onClose]
   );
 
-  const handleDelete = useCallback(
+  const handleDeleteLegacy = useCallback(
     (id: string, e: React.MouseEvent) => {
       e.stopPropagation();
       if (confirmDelete === id) {
@@ -81,6 +111,21 @@ export function Sidebar({
     },
     [confirmDelete, onDeleteHistoryItem]
   );
+
+  const usingServerConversations =
+    (conversations.length > 0 || archivedConversations.length > 0) &&
+    Boolean(onSelectConversation);
+
+  const filteredConversations = useMemo(() => {
+    const source = showArchived ? archivedConversations : conversations;
+    if (!historySearch.trim()) return source;
+    const q = historySearch.toLowerCase();
+    return source.filter(
+      (c) =>
+        c.title.toLowerCase().includes(q) ||
+        (c.lastPreview && c.lastPreview.toLowerCase().includes(q))
+    );
+  }, [archivedConversations, conversations, historySearch, showArchived]);
 
   const filteredHistory = useMemo(() => {
     if (!historySearch.trim()) return history;
@@ -113,9 +158,12 @@ export function Sidebar({
     return groups;
   }, [filteredHistory]);
 
+  const hasAnyListItems = usingServerConversations
+    ? conversations.length > 0 || archivedConversations.length > 0
+    : history.length > 0;
+
   const sidebarContent = (
     <div className="flex h-full flex-col px-2.5 py-3">
-      {/* Top Bar */}
       <div className="mb-2 flex items-center justify-between px-1">
         <button
           type="button"
@@ -141,7 +189,6 @@ export function Sidebar({
         </button>
       </div>
 
-      {/* Brand Row / New Chat Action */}
       <button
         type="button"
         onClick={() => {
@@ -156,15 +203,14 @@ export function Sidebar({
         <span>New chat</span>
       </button>
 
-      {/* Search History */}
-      {history.length > 0 && (
-        <div className="relative mb-3 px-1">
+      {hasAnyListItems && (
+        <div className="relative mb-2 px-1">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
           <input
             type="text"
             value={historySearch}
             onChange={(e) => setHistorySearch(e.target.value)}
-            placeholder="Search chats"
+            placeholder="Search chats & messages"
             aria-label="Search chats"
             className="w-full rounded-lg border border-transparent bg-[#212121] py-1.5 pl-8 pr-7 text-xs text-foreground placeholder:text-muted-foreground focus:border-border focus:outline-none"
           />
@@ -181,9 +227,211 @@ export function Sidebar({
         </div>
       )}
 
-      {/* History List */}
+      {usingServerConversations && (
+        <div className="mb-2 flex gap-1 px-1">
+          <button
+            type="button"
+            onClick={() => setShowArchived(false)}
+            className={cn(
+              "flex-1 rounded-md py-1 text-[11px] font-medium",
+              !showArchived
+                ? "bg-white/15 text-foreground"
+                : "text-muted-foreground hover:text-foreground"
+            )}
+          >
+            Active ({conversations.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowArchived(true)}
+            className={cn(
+              "flex-1 rounded-md py-1 text-[11px] font-medium",
+              showArchived
+                ? "bg-white/15 text-foreground"
+                : "text-muted-foreground hover:text-foreground"
+            )}
+          >
+            Archived ({archivedConversations.length})
+          </button>
+        </div>
+      )}
+
       <div className="flex-1 overflow-y-auto pr-0.5 space-y-4">
-        {groupedHistory.length > 0 ? (
+        {usingServerConversations ? (
+          filteredConversations.length > 0 ? (
+            <div className="space-y-0.5">
+              {filteredConversations.map((conv) => {
+                const isActive = activeConversationId === conv.id;
+                const isConfirming = confirmDelete === conv.id;
+                const isEditing = editingId === conv.id;
+
+                return (
+                  <div
+                    key={conv.id}
+                    className={cn(
+                      "group relative flex items-center rounded-lg transition-colors",
+                      isActive ? "bg-accent" : "hover:bg-accent/70"
+                    )}
+                  >
+                    {isEditing ? (
+                      <form
+                        onSubmit={async (e) => {
+                          e.preventDefault();
+                          if (onRenameConversation && editingTitle.trim()) {
+                            await onRenameConversation(conv.id, editingTitle);
+                          }
+                          setEditingId(null);
+                        }}
+                        className="flex flex-1 items-center gap-1 px-2 py-1"
+                      >
+                        <input
+                          type="text"
+                          value={editingTitle}
+                          onChange={(e) => setEditingTitle(e.target.value)}
+                          aria-label="Conversation title"
+                          className="w-full rounded bg-[#212121] px-2 py-1 text-xs text-foreground focus:outline-none"
+                          autoFocus
+                        />
+                        <button
+                          type="submit"
+                          aria-label="Save title"
+                          className="p-1 text-foreground hover:opacity-80"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                        </button>
+                      </form>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSelectConversation?.(conv);
+                            if (isMobile) onClose();
+                          }}
+                          className="flex-1 min-w-0 px-2.5 py-2 text-left text-[13px] text-foreground truncate"
+                        >
+                          {conv.title}
+                        </button>
+
+                        {onRenameConversation && !showArchived && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setEditingId(conv.id);
+                              setEditingTitle(conv.title);
+                            }}
+                            title="Rename"
+                            aria-label="Rename chat"
+                            className="rounded-md p-1 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-muted-foreground hover:text-foreground"
+                          >
+                            <Pencil className="h-3 w-3" />
+                          </button>
+                        )}
+
+                        {onDuplicateConversation && !showArchived && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void onDuplicateConversation(conv.id);
+                            }}
+                            title="Duplicate"
+                            aria-label="Duplicate chat"
+                            className="rounded-md p-1 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-muted-foreground hover:text-foreground"
+                          >
+                            <CopyPlus className="h-3 w-3" />
+                          </button>
+                        )}
+
+                        {onExportConversation && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void onExportConversation(conv.id, "markdown");
+                            }}
+                            title="Export Markdown"
+                            aria-label="Export conversation"
+                            className="rounded-md p-1 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-muted-foreground hover:text-foreground"
+                          >
+                            <Download className="h-3 w-3" />
+                          </button>
+                        )}
+
+                        {showArchived && onRestoreConversation ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void onRestoreConversation(conv.id);
+                            }}
+                            title="Restore chat"
+                            aria-label="Restore chat"
+                            className="rounded-md p-1 text-muted-foreground hover:text-foreground"
+                          >
+                            <ArchiveRestore className="h-3 w-3" />
+                          </button>
+                        ) : (
+                          onArchiveConversation && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void onArchiveConversation(conv.id);
+                              }}
+                              title="Archive"
+                              aria-label="Archive chat"
+                              className="rounded-md p-1 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-muted-foreground hover:text-foreground"
+                            >
+                              <Archive className="h-3 w-3" />
+                            </button>
+                          )
+                        )}
+
+                        {onDeleteConversation && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (confirmDelete === conv.id) {
+                                void onDeleteConversation(conv.id);
+                                setConfirmDelete(null);
+                              } else {
+                                setConfirmDelete(conv.id);
+                                if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
+                                confirmTimerRef.current = setTimeout(
+                                  () => setConfirmDelete(null),
+                                  2500
+                                );
+                              }
+                            }}
+                            title={isConfirming ? "Click again to confirm delete" : "Delete chat"}
+                            aria-label={isConfirming ? "Confirm delete chat" : "Delete chat"}
+                            className={cn(
+                              "mr-1 rounded-md p-1 transition-opacity",
+                              isConfirming
+                                ? "opacity-100 bg-destructive/15 text-destructive"
+                                : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-muted-foreground hover:text-destructive"
+                            )}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="px-3 py-8 text-center">
+              <p className="text-xs text-muted-foreground">
+                {showArchived ? "No archived chats" : "No matching chats"}
+              </p>
+            </div>
+          )
+        ) : groupedHistory.length > 0 ? (
           groupedHistory.map((group) => (
             <div key={group.label}>
               <p className="px-2.5 mb-1 text-[11px] font-medium text-muted-foreground/70">
@@ -205,7 +453,7 @@ export function Sidebar({
                     >
                       <button
                         type="button"
-                        onClick={() => handleSelect(entry)}
+                        onClick={() => handleSelectLegacy(entry)}
                         className="flex-1 min-w-0 px-2.5 py-2 text-left text-[13px] text-foreground truncate"
                       >
                         {entry.query}
@@ -213,7 +461,7 @@ export function Sidebar({
 
                       <button
                         type="button"
-                        onClick={(e) => handleDelete(entry.id, e)}
+                        onClick={(e) => handleDeleteLegacy(entry.id, e)}
                         title={isConfirming ? "Click again to confirm delete" : "Delete chat"}
                         aria-label={isConfirming ? "Confirm delete chat" : "Delete chat"}
                         className={cn(
@@ -240,9 +488,8 @@ export function Sidebar({
         )}
       </div>
 
-      {/* Footer */}
       <div className="mt-auto border-t border-sidebar-border pt-2.5 px-1 space-y-2">
-        {history.length > 0 && (
+        {!usingServerConversations && history.length > 0 && (
           <button
             type="button"
             onClick={onClearHistory}

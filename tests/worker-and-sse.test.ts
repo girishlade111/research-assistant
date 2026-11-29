@@ -175,11 +175,32 @@ describe("SQLite Persistence, Orchestrator State Machine, Cancellation & API Rou
   });
 
   it("validates POST /api/research 400 and 503 responses and GET /api/health", async () => {
-    const prevNvidia = process.env.NVIDIA_API_KEY;
-    const prevOpenRouter = process.env.OPENROUTER_API_KEY;
+    const providerEnvKeys = [
+      "NVIDIA_API_KEY",
+      "OPENROUTER_API_KEY",
+      "OPENAI_API_KEY",
+      "ANTHROPIC_API_KEY",
+      "GEMINI_API_KEY",
+      "GOOGLE_API_KEY",
+      "DEEPSEEK_API_KEY",
+      "GROQ_API_KEY",
+      "MISTRAL_API_KEY",
+      "TOGETHER_API_KEY",
+      "XAI_API_KEY",
+      "CEREBRAS_API_KEY",
+      "HF_TOKEN",
+      "HUGGINGFACE_API_KEY",
+      "OLLAMA_BASE_URL",
+      "LMSTUDIO_BASE_URL",
+      "CUSTOM_OPENAI_BASE_URL",
+      "CUSTOM_OPENAI_API_KEY",
+    ];
+    const savedEnv: Record<string, string | undefined> = {};
     try {
-      delete process.env.NVIDIA_API_KEY;
-      delete process.env.OPENROUTER_API_KEY;
+      for (const k of providerEnvKeys) {
+        savedEnv[k] = process.env[k];
+        delete process.env[k];
+      }
 
       const badRes = await postResearch(
         new Request("http://localhost:3000/api/research", {
@@ -205,8 +226,10 @@ describe("SQLite Persistence, Orchestrator State Machine, Cancellation & API Rou
       expect(healthBody.database.healthy).toBe(true);
       expect(healthBody.providers.anyConfigured).toBe(false);
     } finally {
-      if (prevNvidia !== undefined) process.env.NVIDIA_API_KEY = prevNvidia;
-      if (prevOpenRouter !== undefined) process.env.OPENROUTER_API_KEY = prevOpenRouter;
+      for (const k of providerEnvKeys) {
+        if (savedEnv[k] !== undefined) process.env[k] = savedEnv[k];
+        else delete process.env[k];
+      }
     }
   });
 });

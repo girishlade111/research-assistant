@@ -5,6 +5,7 @@ import type {
   CrawledDocument,
   Evidence,
   FileContext,
+  PipelineTaskStage,
   PlannedSearchQuery,
   ResearchIntent,
   ResearchPlan,
@@ -18,6 +19,7 @@ import type {
   TerminalResearchState,
   WorkflowMode,
 } from "./types";
+import type { EditableResearchPlan, ResearchRunConfig } from "../core/research";
 import { getEngineEnvConfig } from "./config";
 import { ResearchError } from "./errors";
 import { logError, logInfo, logWarn } from "./logger";
@@ -35,6 +37,8 @@ import { runDeterministicVerification } from "./verify/citations";
 import { runSemanticVerification } from "./verify/semantic-support";
 import { detectContradictions } from "./verify/contradictions";
 import { decideNextResearchRound, evaluateResearchCoverage } from "./research/coverage";
+import { SqliteResearchTaskRepository } from "./research/task-graph";
+import { SqliteResearchPlanRepository } from "./research/plans-repository";
 import { generateGroundedReport } from "./report/writer";
 import { runReportQualityGate } from "./report/quality-gate";
 import type { ResearchRepository } from "./run/store";
@@ -48,17 +52,31 @@ import {
 import { normalizeUrl } from "./search/normalization";
 
 const PERMITTED_TRANSITIONS: Record<ResearchState, ResearchState[]> = {
-  QUEUED: ["VALIDATING", "CANCELLING", "CANCELLED", "FAILED"],
-  VALIDATING: ["UNDERSTANDING", "CANCELLING", "CANCELLED", "FAILED"],
-  UNDERSTANDING: ["PLANNING", "SYNTHESIZING", "CANCELLING", "CANCELLED", "FAILED"],
-  PLANNING: ["SEARCHING", "EXTRACTING", "SYNTHESIZING", "CANCELLING", "CANCELLED", "FAILED"],
-  SEARCHING: ["COLLECTING", "EXTRACTING", "SYNTHESIZING", "PARTIAL", "CANCELLING", "CANCELLED", "FAILED"],
-  COLLECTING: ["EXTRACTING", "SYNTHESIZING", "PARTIAL", "CANCELLING", "CANCELLED", "FAILED"],
-  EXTRACTING: ["VERIFYING", "SYNTHESIZING", "PARTIAL", "CANCELLING", "CANCELLED", "FAILED"],
-  VERIFYING: ["REFLECTING", "SYNTHESIZING", "PARTIAL", "CANCELLING", "CANCELLED", "FAILED"],
-  REFLECTING: ["SEARCHING", "SYNTHESIZING", "PARTIAL", "CANCELLING", "CANCELLED", "FAILED"],
-  SYNTHESIZING: ["VALIDATING_REPORT", "PARTIAL", "CANCELLING", "CANCELLED", "FAILED"],
-  VALIDATING_REPORT: ["COMPLETED", "PARTIAL", "CANCELLING", "CANCELLED", "FAILED"],
+  QUEUED: ["VALIDATING", "PAUSED", "CANCELLING", "CANCELLED", "FAILED"],
+  VALIDATING: ["UNDERSTANDING", "PAUSED", "CANCELLING", "CANCELLED", "FAILED"],
+  UNDERSTANDING: ["PLANNING", "SYNTHESIZING", "PAUSED", "CANCELLING", "CANCELLED", "FAILED"],
+  PLANNING: ["SEARCHING", "EXTRACTING", "SYNTHESIZING", "PAUSED", "CANCELLING", "CANCELLED", "FAILED"],
+  SEARCHING: ["COLLECTING", "EXTRACTING", "SYNTHESIZING", "PARTIAL", "PAUSED", "CANCELLING", "CANCELLED", "FAILED"],
+  COLLECTING: ["EXTRACTING", "SYNTHESIZING", "PARTIAL", "PAUSED", "CANCELLING", "CANCELLED", "FAILED"],
+  EXTRACTING: ["VERIFYING", "SYNTHESIZING", "PARTIAL", "PAUSED", "CANCELLING", "CANCELLED", "FAILED"],
+  VERIFYING: ["REFLECTING", "SYNTHESIZING", "PARTIAL", "PAUSED", "CANCELLING", "CANCELLED", "FAILED"],
+  REFLECTING: ["SEARCHING", "SYNTHESIZING", "PARTIAL", "PAUSED", "CANCELLING", "CANCELLED", "FAILED"],
+  SYNTHESIZING: ["VALIDATING_REPORT", "PARTIAL", "PAUSED", "CANCELLING", "CANCELLED", "FAILED"],
+  VALIDATING_REPORT: ["COMPLETED", "PARTIAL", "PAUSED", "CANCELLING", "CANCELLED", "FAILED"],
+  PAUSED: [
+    "VALIDATING",
+    "UNDERSTANDING",
+    "PLANNING",
+    "SEARCHING",
+    "COLLECTING",
+    "EXTRACTING",
+    "VERIFYING",
+    "REFLECTING",
+    "SYNTHESIZING",
+    "CANCELLING",
+    "CANCELLED",
+    "FAILED",
+  ],
   COMPLETED: [],
   PARTIAL: [],
   FAILED: [],
@@ -84,6 +102,12 @@ export interface OrchestratorInput {
   apiKeys: ApiKeys;
   repository: ResearchRepository;
   signal?: AbortSignal;
+  preset?: string;
+  planDraftId?: string;
+  approvedPlanVersion?: number;
+  approvedPlan?: EditableResearchPlan;
+  researchConfig?: ResearchRunConfig;
+  parentResearchId?: string;
   onStatus?: (message: string) => void;
   onStep?: (step: AgentStepEvent) => void;
   onToken?: (text: string) => void;
@@ -154,6 +178,15 @@ export async function runDeepResearchOrchestrator(
     repository.updateRunState(researchId, nextState, updates);
   };
 
+  const effectiveConfig = input.researchConfig ?? input.approvedPlan?.config;
+  const modelForStage = (stage: PipelineTaskStage): string | undefined =>
+    effectiveConfig?.stageModels?.[stage] ?? selectedModel;
+
+  const repoHandle = (
+    repository as unknown as { getDatabaseHandle?: () => import("node:sqlite").DatabaseSync }
+  ).getDatabaseHandle?.();
+  const taskRepo = repoHandle ? new SqliteResearchTaskRepository(repoHandle) : null;
+
   const checkCancelled = () => {
     if (isShutdownAbortSignal(signal)) {
       throw new ResearchError(
@@ -167,6 +200,12 @@ export async function runDeepResearchOrchestrator(
         retryable: false,
       });
     }
+    if (repository.isPauseRequested(researchId)) {
+      throw new ResearchError("Research paused by user", "research_cancelled", {
+        retryable: true,
+        details: { paused: true },
+      });
+    }
     if (isRunCancelled(repository, researchId, signal)) {
       throw new ResearchError("Research cancelled by user", "research_cancelled", {
         retryable: false,
@@ -176,6 +215,17 @@ export async function runDeepResearchOrchestrator(
 
   const savedUsage = repository.getBudgetUsage(researchId);
   const budget = new ResearchBudgetManager(mode, {
+    limits: effectiveConfig
+      ? {
+          maxRounds: effectiveConfig.maxRounds,
+          maxSearchQueries: effectiveConfig.maxSearchQueries,
+          maxSelectedCrawls: effectiveConfig.maxSelectedSources,
+          maxCrawlAttempts: effectiveConfig.maxCrawlAttempts,
+          maxModelCalls: effectiveConfig.maxModelCalls,
+          maxDurationMs: effectiveConfig.maxDurationMs,
+          maxConcurrentCrawls: effectiveConfig.crawlConcurrency,
+        }
+      : undefined,
     dailyCapChecker: repository,
     initialUsage: savedUsage ?? undefined,
   });
@@ -244,8 +294,11 @@ export async function runDeepResearchOrchestrator(
         workflowMode,
         mode,
         hasFiles: files.length > 0,
-        webSearchEnabled: webSearchEnabled && env.enableWeb,
-        selectedModel,
+        webSearchEnabled:
+          webSearchEnabled &&
+          env.enableWeb &&
+          effectiveConfig?.sourceMode !== "documents",
+        selectedModel: modelForStage("intent"),
         apiKeys,
         budget,
         signal,
@@ -261,18 +314,41 @@ export async function runDeepResearchOrchestrator(
       }
       emitStatus("Decomposing into sub-questions and search queries...");
 
-      stateData.plan = await generateResearchPlan({
-        intent: stateData.intent,
-        limits: budget.limits,
-        selectedModel,
-        apiKeys,
-        budget,
-        hasFiles: files.length > 0,
-        signal,
-      });
+      if (input.approvedPlan) {
+        stateData.plan = {
+          objective: input.approvedPlan.objective,
+          scope: input.approvedPlan.scope,
+          language: input.approvedPlan.language,
+          subQuestions: input.approvedPlan.subQuestions,
+          sourcePreferences: input.approvedPlan.sourcePreferences,
+          reportSections: input.approvedPlan.reportSections,
+          completionCriteria: input.approvedPlan.completionCriteria,
+        };
+      } else {
+        stateData.plan = await generateResearchPlan({
+          intent: stateData.intent,
+          limits: budget.limits,
+          selectedModel: modelForStage("planning"),
+          apiKeys,
+          budget,
+          hasFiles: files.length > 0,
+          signal,
+        });
+      }
       repository.savePlan(researchId, stateData.plan);
       emit("plan", stateData.plan);
       saveCheckpointNow("PLANNING");
+    }
+
+    if (taskRepo && input.approvedPlan) {
+      const seededTasks = taskRepo.seedFromApprovedPlan(
+        researchId,
+        input.sessionId,
+        input.approvedPlan
+      );
+      for (const task of seededTasks) {
+        emit("task_updated", task);
+      }
     }
 
     const intent: ResearchIntent = stateData.intent;
@@ -318,12 +394,13 @@ export async function runDeepResearchOrchestrator(
         budget.recordRoundStart(activeRound);
         emit("round_started", { round: activeRound, maxRounds: budget.limits.maxRounds });
 
+        const resumeStage = currentState === "PAUSED" ? (existingCheckpoint?.state ?? currentState) : currentState;
         const resumingMidRound =
           pendingQueries.length === 0 &&
-          (currentState === "COLLECTING" ||
-            currentState === "EXTRACTING" ||
-            currentState === "VERIFYING" ||
-            currentState === "REFLECTING");
+          (resumeStage === "COLLECTING" ||
+            resumeStage === "EXTRACTING" ||
+            resumeStage === "VERIFYING" ||
+            resumeStage === "REFLECTING");
 
         // 1. SEARCHING (skip if resuming past search in the same round)
         if (!resumingMidRound && pendingQueries.length > 0) {
@@ -352,12 +429,17 @@ export async function runDeepResearchOrchestrator(
                   mode,
                   maxResults: 10,
                   searchTerms: [pq.query],
-                  language: pq.language,
+                  language: effectiveConfig?.language !== "auto" ? effectiveConfig?.language : pq.language,
                   freshness: pq.freshness,
                   categories: pq.categories,
                   questionId: pq.questionId,
+                  includeDomains: effectiveConfig?.preferredDomains,
+                  excludeDomains: effectiveConfig?.excludedDomains,
                   includeArxiv:
-                    intent.researchKind === "academic" || intent.researchKind === "scientific",
+                    (effectiveConfig?.includeAcademicSources ?? true) &&
+                    (intent.researchKind === "academic" ||
+                      intent.researchKind === "scientific" ||
+                      input.preset === "academic"),
                 },
                 signal
               );
@@ -519,7 +601,7 @@ export async function runDeepResearchOrchestrator(
                 ? stateData.discoveredResults
                 : undefined,
             plan,
-            selectedModel,
+            selectedModel: modelForStage("extraction"),
             intentType: intent.intentType,
             apiKeys,
             budget,
@@ -576,7 +658,7 @@ export async function runDeepResearchOrchestrator(
             claims: detVerified.claims,
             evidence: stateData.evidence,
             mode,
-            selectedModel,
+            selectedModel: modelForStage("verification"),
             intentType: intent.intentType,
             apiKeys,
             budget,
@@ -634,7 +716,7 @@ export async function runDeepResearchOrchestrator(
           plan,
           coverage,
           executedQueries: stateData.executedQueries,
-          selectedModel,
+          selectedModel: modelForStage("reflection"),
           intentType: intent.intentType,
           apiKeys,
           budget,
@@ -727,6 +809,26 @@ export async function runDeepResearchOrchestrator(
 
     // ── SYNTHESIZING ────────────────────────────────────────────
     checkCancelled();
+    if (taskRepo) {
+      for (const t of taskRepo.listByResearch(researchId)) {
+        if (t.taskType !== "synthesis" && (t.status === "PENDING" || t.status === "READY" || t.status === "RUNNING")) {
+          const updated = taskRepo.updateTask(t.id, {
+            status: stateData.evidence.length > 0 ? "COMPLETED" : "PARTIAL",
+            sourceIds: finalSourceBundle.sources.map((s) => s.id),
+            evidenceIds: stateData.evidence.map((e) => e.id),
+            completedAt: new Date().toISOString(),
+          });
+          if (updated) emit("task_updated", updated);
+        } else if (t.taskType === "synthesis") {
+          const runningSynth = taskRepo.updateTask(t.id, {
+            status: "RUNNING",
+            attemptCount: t.attemptCount + 1,
+            startedAt: new Date().toISOString(),
+          });
+          if (runningSynth) emit("task_updated", runningSynth);
+        }
+      }
+    }
     transitionTo("SYNTHESIZING");
     const step4Start = Date.now();
     emit("report_started", { sourcesCount: finalSourceBundle.sources.length });
@@ -747,7 +849,7 @@ export async function runDeepResearchOrchestrator(
       contradictions: stateData.contradictions,
       limitations: stateData.limitations,
       partialReason,
-      selectedModel,
+      selectedModel: modelForStage("synthesis"),
       apiKeys,
       budget,
       signal,
@@ -793,10 +895,35 @@ export async function runDeepResearchOrchestrator(
     if (finalState === "PARTIAL" && !partialReason) {
       partialReason = qualityGate.notes[0] ?? "Partial research coverage or verification limitations";
     }
+    const terminationReason =
+      finalState === "COMPLETED" ? "completed_verified" : "partial_coverage_or_budget";
     transitionTo(finalState, {
       partialReason,
+      terminationReason,
       completedAt: new Date().toISOString(),
     });
+
+    if (taskRepo) {
+      for (const t of taskRepo.listByResearch(researchId)) {
+        if (t.taskType === "synthesis") {
+          const doneSynth = taskRepo.updateTask(t.id, {
+            status: finalState === "COMPLETED" ? "COMPLETED" : "PARTIAL",
+            completedAt: new Date().toISOString(),
+          });
+          if (doneSynth) emit("task_updated", doneSynth);
+        }
+      }
+    }
+    if (repoHandle && input.planDraftId) {
+      try {
+        new SqliteResearchPlanRepository(repoHandle).markCompleted(
+          input.planDraftId,
+          input.sessionId
+        );
+      } catch {
+        // non-fatal
+      }
+    }
 
     const finalBudget = budget.snapshot();
     repository.saveBudgetUsage(researchId, finalBudget);
@@ -827,6 +954,11 @@ export async function runDeepResearchOrchestrator(
         researchId,
         status: finalState,
         partialReason,
+        terminationReason,
+        preset: input.preset ?? effectiveConfig?.preset,
+        planDraftId: input.planDraftId,
+        approvedPlanVersion: input.approvedPlanVersion,
+        parentResearchId: input.parentResearchId,
         model: generated.modelUsed,
         provider: generated.providerUsed,
         searchProvider: stateData.searchProvider,
@@ -891,6 +1023,23 @@ export async function runDeepResearchOrchestrator(
           );
     }
 
+    const isPaused = err instanceof ResearchError && Boolean(err.details?.paused);
+    if (isPaused) {
+      saveRunCheckpoint(repository, researchId, currentState, stateData);
+      transitionTo("PAUSED", {
+        pauseRequested: false,
+        workerId: undefined,
+        leaseExpiresAt: undefined,
+        terminationReason: "paused_by_user",
+        partialReason: "Paused by user; checkpoint preserved for resume",
+      });
+      emit("research_paused", { researchId, pausedFromState: currentState });
+      throw new ResearchError("Research paused by user", "research_cancelled", {
+        retryable: true,
+        details: { paused: true },
+      });
+    }
+
     const isCancel =
       (err instanceof ResearchError && err.kind === "research_cancelled") ||
       isRunCancelled(repository, researchId, signal);
@@ -906,6 +1055,7 @@ export async function runDeepResearchOrchestrator(
         }
         repository.updateRunState(researchId, "CANCELLED", {
           completedAt: new Date().toISOString(),
+          terminationReason: "cancelled_by_user",
           partialReason: "Cancelled by user",
         });
       }
@@ -924,6 +1074,7 @@ export async function runDeepResearchOrchestrator(
     repository.updateRunState(researchId, "FAILED", {
       errorCode: classified.kind,
       errorMessage: classified.message,
+      terminationReason: classified.kind,
       completedAt: new Date().toISOString(),
     });
     logError("Research run failed", {
