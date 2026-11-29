@@ -17,7 +17,7 @@ import {
   ResearchPostRequestSchema,
   validateAttachments,
 } from "@/lib/engine/api/validation";
-import { ResearchError } from "@/lib/engine/errors";
+import { ResearchError, classifyError, userFacingMessage } from "@/lib/engine/errors";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -71,14 +71,13 @@ export async function POST(req: Request) {
           success: false,
           error: "No API keys configured. Add NVIDIA_API_KEY or OPENROUTER_API_KEY in .env.local.",
           code: "provider_auth",
+          providerCode: "MISSING_CONFIGURATION",
         },
         { status: 503 }
       );
     }
 
-    const isDeepResearchRun =
-      workflowMode === "research" ||
-      (workflowMode === "chat" && webSearchEnabled && mode !== "corpus" && !isSimpleGreeting(query));
+    const isDeepResearchRun = workflowMode === "research";
 
     const encoder = new TextEncoder();
     const stream = new TransformStream();
@@ -200,12 +199,24 @@ export async function POST(req: Request) {
             onStep: (step) => sendSSE("step", step),
             onToken: (text) => sendSSE("token", { text }),
             onWorkflowMode: (evt) => sendSSE("workflow_mode", evt),
+            onEvent: (type, payload) => {
+              if (type === "research_created") {
+                sendSSE("research_created", payload);
+              }
+            },
           });
           sendSSE("result", result);
         } catch (error: unknown) {
           if (!req.signal.aborted) {
-            const msg = error instanceof Error ? error.message : String(error);
-            sendSSE("error", { message: msg });
+            const classified = classifyError(error);
+            sendSSE("error", {
+              message: userFacingMessage(classified),
+              detail: classified.message,
+              code: classified.kind,
+              providerCode: classified.providerCode,
+              provider: classified.provider,
+              retryable: classified.retryable,
+            });
           }
         } finally {
           clearInterval(heartbeat);

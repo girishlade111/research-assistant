@@ -378,7 +378,10 @@ export async function crawlUrlWithCrawl4AI(
     if (options.signal?.aborted) {
       throw new ResearchError("Crawl cancelled", "research_cancelled", { retryable: false });
     }
-    if (err instanceof DOMException && err.name === "TimeoutError") {
+    if (
+      (err instanceof DOMException && err.name === "TimeoutError") ||
+      (err instanceof Error && (err.name === "TimeoutError" || /timeout|timed out/i.test(err.message)))
+    ) {
       return failedDocument({
         sourceId: options.source.id,
         requestedUrl: targetUrl,

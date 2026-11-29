@@ -75,6 +75,8 @@ export async function generateAIResponse({
     if (!apiKeys.nvidiaKey) {
       throw new ResearchError("Missing NVIDIA API key", "provider_auth", {
         provider: "nvidia",
+        providerCode: "MISSING_CONFIGURATION",
+        model,
         retryable: false,
       });
     }
@@ -84,6 +86,8 @@ export async function generateAIResponse({
   if (!apiKeys.openrouterKey) {
     throw new ResearchError("Missing OpenRouter API key", "provider_auth", {
       provider: "openrouter",
+      providerCode: "MISSING_CONFIGURATION",
+      model,
       retryable: false,
     });
   }

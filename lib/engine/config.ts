@@ -518,7 +518,13 @@ export function resolveStageModelChain(
     ? ordered
     : ordered.filter((m) => m.tier !== "standard" || m.id === explicit?.id);
 
-  const finalCandidates = filtered.length > 0 ? filtered : ordered;
+  // Never silently escalate to paid/standard models when allowPaidFallback is false
+  const finalCandidates =
+    filtered.length > 0
+      ? filtered
+      : allowPaidFallback
+        ? ordered
+        : [];
   const primary = finalCandidates[0] ?? baseChain.primary;
   return {
     primary,

@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { getEngineEnvConfig } from "../config";
 import { ResearchError } from "../errors";
-import { logInfo, logWarn } from "../logger";
+import { logError, logInfo, logWarn } from "../logger";
 import type {
   ApiKeys,
   FileContext,
@@ -16,6 +16,7 @@ import {
   triggerCooperativeCancellation,
   unregisterRunAbortController,
 } from "./cancellation";
+import { parseRunCheckpoint } from "./checkpoints";
 import { getResearchEventHub } from "./events";
 import { getResearchRepository, type ResearchRepository } from "./store";
 
@@ -216,12 +217,34 @@ export function resumeResearchJob(
     if (report) {
       return { run, promise: Promise.resolve(report) };
     }
+    throw new ResearchError(`Research run is already in terminal state ${run.state}`, "invalid_request", {
+      statusCode: 409,
+      retryable: false,
+    });
+  }
+  if (run.state === "FAILED") {
+    throw new ResearchError("Cannot resume a failed research run", "invalid_request", {
+      statusCode: 409,
+      retryable: false,
+    });
   }
   if (run.cancelRequested) {
     throw new ResearchError("Cannot resume a cancelled research run", "research_cancelled", {
       statusCode: 409,
       retryable: false,
     });
+  }
+
+  const activeJobs = getActiveJobs();
+  if (activeJobs.has(researchId)) {
+    return { run, promise: activeJobs.get(researchId)!.promise };
+  }
+  if (activeJobs.size >= getEngineEnvConfig().maxConcurrentRuns) {
+    throw new ResearchError(
+      `Maximum concurrent research runs (${getEngineEnvConfig().maxConcurrentRuns}) active; recovery deferred.`,
+      "rate_limited",
+      { statusCode: 429, retryable: true }
+    );
   }
 
   // Clear stale lease if expired or dead worker
@@ -241,29 +264,221 @@ export function cancelResearchJob(
   return triggerCooperativeCancellation(repo, researchId);
 }
 
+export interface StartupRecoveryFailure {
+  researchId: string;
+  error: string;
+  permanent: boolean;
+}
+
+export interface StartupRecoveryStatus {
+  ok: boolean;
+  executed: boolean;
+  attempted: number;
+  resumed: number;
+  cancelled: number;
+  deferred: number;
+  failed: StartupRecoveryFailure[];
+  stuckRuns: number;
+  error?: string;
+  timestamp: string;
+}
+
+const MAX_STARTUP_RECOVERY_ATTEMPTS = 2;
+const globalRecoveryStatusKey = "__resagent_startup_recovery_status__";
+
+export function getStartupRecoveryStatus(): StartupRecoveryStatus {
+  const existing = g[globalRecoveryStatusKey] as StartupRecoveryStatus | undefined;
+  if (existing) return existing;
+  return {
+    ok: true,
+    executed: false,
+    attempted: 0,
+    resumed: 0,
+    cancelled: 0,
+    deferred: 0,
+    failed: [],
+    stuckRuns: 0,
+    timestamp: new Date(0).toISOString(),
+  };
+}
+
+export function setStartupRecoveryStatus(status: StartupRecoveryStatus): void {
+  g[globalRecoveryStatusKey] = status;
+}
+
+const TERMINAL_STATES = new Set(["COMPLETED", "PARTIAL", "FAILED", "CANCELLED"]);
+
 export function recoverStaleJobsOnStartup(
   apiKeys: ApiKeys,
   repo: ResearchRepository = getResearchRepository()
-): number {
-  const stale = repo.listStaleRuns(new Date().toISOString());
+): StartupRecoveryStatus {
+  const nowIso = new Date().toISOString();
+  const failed: StartupRecoveryFailure[] = [];
+  let attempted = 0;
   let resumed = 0;
-  for (const run of stale) {
-    if (run.cancelRequested) {
-      repo.updateRunState(run.id, "CANCELLED", { completedAt: new Date().toISOString() });
-      continue;
+  let cancelled = 0;
+  let deferred = 0;
+
+  try {
+    const stale = repo.listStaleRuns(nowIso);
+    for (const run of stale) {
+      if (TERMINAL_STATES.has(run.state)) continue;
+      attempted += 1;
+
+      if (run.cancelRequested) {
+        repo.updateRunState(run.id, "CANCELLED", {
+          completedAt: nowIso,
+          partialReason: "Cancelled prior to worker recovery",
+          workerId: undefined,
+          leaseExpiresAt: undefined,
+        });
+        cancelled += 1;
+        continue;
+      }
+
+      const checkpointCheck = parseRunCheckpoint(repo, run.id);
+      if (checkpointCheck.status === "corrupt") {
+        logError("Startup recovery found malformed checkpoint", {
+          researchId: run.id,
+          state: run.state,
+          error: checkpointCheck.error,
+        });
+        repo.updateRunState(run.id, "FAILED", {
+          errorCode: "persistence_failure",
+          errorMessage: `Startup recovery failed: ${checkpointCheck.error}`,
+          completedAt: nowIso,
+          workerId: undefined,
+          leaseExpiresAt: undefined,
+        });
+        failed.push({
+          researchId: run.id,
+          error: checkpointCheck.error,
+          permanent: true,
+        });
+        continue;
+      }
+
+      const events = repo.listEventsAfter(run.id, 0);
+      const priorRecoveryCount = events.filter(
+        (e) =>
+          e.type === "warning" &&
+          typeof e.payload === "object" &&
+          e.payload !== null &&
+          (e.payload as Record<string, unknown>).kind === "startup_recovery"
+      ).length;
+
+      if (priorRecoveryCount >= MAX_STARTUP_RECOVERY_ATTEMPTS) {
+        const limitErr = `Exceeded maximum startup recovery attempts (${MAX_STARTUP_RECOVERY_ATTEMPTS})`;
+        logError("Startup recovery limit exceeded", {
+          researchId: run.id,
+          state: run.state,
+          attempts: priorRecoveryCount,
+        });
+        repo.updateRunState(run.id, "FAILED", {
+          errorCode: "worker_failure",
+          errorMessage: limitErr,
+          completedAt: nowIso,
+          workerId: undefined,
+          leaseExpiresAt: undefined,
+        });
+        failed.push({
+          researchId: run.id,
+          error: limitErr,
+          permanent: true,
+        });
+        continue;
+      }
+
+      try {
+        repo.appendEvent(run.id, "warning", {
+          kind: "startup_recovery",
+          attempt: priorRecoveryCount + 1,
+          fromState: run.state,
+        });
+        logInfo("Recovering stale research run from checkpoint", {
+          researchId: run.id,
+          state: run.state,
+          attempt: priorRecoveryCount + 1,
+        });
+        resumeResearchJob(run.id, apiKeys, repo);
+        resumed += 1;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const isConcurrencyDeferred =
+          err instanceof ResearchError && err.kind === "rate_limited";
+        if (isConcurrencyDeferred) {
+          deferred += 1;
+          logWarn("Deferred stale research recovery due to concurrency limit", {
+            researchId: run.id,
+            state: run.state,
+          });
+        } else {
+          const isPermanent = !(err instanceof ResearchError) || !err.retryable;
+          logError("Failed to recover stale research run", {
+            researchId: run.id,
+            state: run.state,
+            error: msg,
+            permanent: isPermanent,
+          });
+          if (isPermanent) {
+            try {
+              repo.updateRunState(run.id, "FAILED", {
+                errorCode: err instanceof ResearchError ? err.kind : "worker_failure",
+                errorMessage: `Startup recovery failed: ${msg}`,
+                completedAt: nowIso,
+                workerId: undefined,
+                leaseExpiresAt: undefined,
+              });
+            } catch {
+              // If state update itself fails, stuckRuns will reflect it
+            }
+          }
+          failed.push({
+            researchId: run.id,
+            error: msg,
+            permanent: isPermanent,
+          });
+        }
+      }
     }
-    try {
-      logInfo("Recovering stale research run from checkpoint", {
-        researchId: run.id,
-        state: run.state,
-      });
-      resumeResearchJob(run.id, apiKeys, repo);
-      resumed += 1;
-    } catch {
-      // ignore if concurrency cap reached
-    }
+
+    const remainingStuck = repo.listStaleRuns(new Date().toISOString()).filter(
+      (r) => !TERMINAL_STATES.has(r.state)
+    ).length;
+
+    const status: StartupRecoveryStatus = {
+      ok: failed.length === 0,
+      executed: true,
+      attempted,
+      resumed,
+      cancelled,
+      deferred,
+      failed,
+      stuckRuns: remainingStuck,
+      timestamp: new Date().toISOString(),
+    };
+    setStartupRecoveryStatus(status);
+    return status;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    logError("Startup recovery encountered a critical failure", {
+      error: msg,
+    });
+    const status: StartupRecoveryStatus = {
+      ok: false,
+      executed: true,
+      attempted,
+      resumed,
+      cancelled,
+      deferred,
+      failed,
+      stuckRuns: -1,
+      error: msg,
+      timestamp: new Date().toISOString(),
+    };
+    setStartupRecoveryStatus(status);
+    return status;
   }
-  return resumed;
 }
 
 export function getActiveJobPromise(researchId: string): Promise<ResearchResult> | null {

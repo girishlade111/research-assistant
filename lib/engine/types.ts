@@ -418,6 +418,7 @@ export interface LLMRequestOptions {
   jsonMode?: boolean;
   timeoutMs?: number;
   signal?: AbortSignal;
+  fetchFn?: typeof fetch;
   onHttpAttempt?: (info: { model: string; provider: string; attempt: number }) => boolean;
 }
 

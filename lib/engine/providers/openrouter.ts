@@ -1,11 +1,18 @@
-import type {
-  LLMMessage,
-  LLMRequestOptions,
-  LLMResponse,
-  StreamCallback,
-} from "../types";
-import { OPENROUTER_BASE_URL, RETRY_CONFIG, findModel, getEngineEnvConfig } from "../config";
+import type { LLMRequestOptions, LLMResponse, StreamCallback } from "../types";
+import { OPENROUTER_BASE_URL, RETRY_CONFIG, findModel } from "../config";
 import { ResearchError } from "../errors";
+import {
+  clampModelMaxTokens,
+  classifyProviderHttpError,
+  computeModelCostUsd,
+  consumeProviderSSEStream,
+  estimateTokensFromMessages,
+  estimateTokensFromText,
+  makeProviderSignal,
+  normalizeThrownProviderError,
+  readSafeErrorSnippet,
+  sleepWithAbortSignal,
+} from "./http-utils";
 
 function buildHeaders(apiKey: string): Record<string, string> {
   return {
@@ -16,92 +23,17 @@ function buildHeaders(apiKey: string): Record<string, string> {
   };
 }
 
-function estimateTokensFromMessages(messages: LLMMessage[]): number {
-  const chars = messages.reduce((sum, m) => sum + m.content.length + 12, 0);
-  return Math.ceil(chars / 3.5);
-}
-
-function estimateTokensFromText(text: string): number {
-  return Math.ceil(text.length / 3.5);
-}
-
-function computeCostUsd(
-  modelId: string,
-  promptTokens: number,
-  completionTokens: number
-): number | null {
-  const model = findModel(modelId);
-  if (
-    !model ||
-    model.cost_per_1m_input === null ||
-    model.cost_per_1m_input === undefined ||
-    model.cost_per_1m_output === null ||
-    model.cost_per_1m_output === undefined
-  ) {
-    return null;
-  }
-  return (
-    (promptTokens / 1_000_000) * model.cost_per_1m_input +
-    (completionTokens / 1_000_000) * model.cost_per_1m_output
-  );
-}
-
-function clampMaxTokens(modelId: string, requestedMaxTokens: number): number {
-  const model = findModel(modelId);
-  const cap = model?.max_output_tokens ?? 4096;
-  return Math.max(64, Math.min(requestedMaxTokens, cap));
-}
-
 function buildBody(options: LLMRequestOptions) {
   const model = findModel(options.model);
   const supportsJson = model?.supports_json_mode ?? false;
   return {
     model: options.model,
     messages: options.messages,
-    max_tokens: clampMaxTokens(options.model, options.maxTokens),
+    max_tokens: clampModelMaxTokens(options.model, options.maxTokens, 4096),
     temperature: options.temperature,
     stream: options.stream ?? false,
     ...(options.jsonMode && supportsJson ? { response_format: { type: "json_object" } } : {}),
   };
-}
-
-function handleErrorStatus(status: number, retryAfterHeader?: string | null): ResearchError {
-  if (status === 429) {
-    const retryAfterSec = retryAfterHeader ? Number.parseInt(retryAfterHeader, 10) : NaN;
-    return new ResearchError("OpenRouter rate limit exceeded", "provider_rate_limit", {
-      provider: "openrouter",
-      statusCode: 429,
-      details: Number.isFinite(retryAfterSec) ? { retryAfterMs: retryAfterSec * 1000 } : undefined,
-    });
-  }
-  if (status === 401 || status === 403) {
-    return new ResearchError("OpenRouter API key invalid", "provider_auth", {
-      provider: "openrouter",
-      statusCode: status,
-      retryable: false,
-    });
-  }
-  if (status === 402) {
-    return new ResearchError("OpenRouter credits exhausted", "provider_rate_limit", {
-      provider: "openrouter",
-      statusCode: 402,
-      retryable: false,
-    });
-  }
-  return new ResearchError(`OpenRouter API error: ${status}`, "provider_unavailable", {
-    provider: "openrouter",
-    statusCode: status,
-  });
-}
-
-function makeSignal(timeoutMs?: number, externalSignal?: AbortSignal): AbortSignal {
-  const effectiveTimeout = timeoutMs ?? getEngineEnvConfig().llmTimeoutMs;
-  const timeoutSignal = AbortSignal.timeout(effectiveTimeout);
-  if (!externalSignal) return timeoutSignal;
-  if (typeof AbortSignal.any === "function") {
-    return AbortSignal.any([timeoutSignal, externalSignal]);
-  }
-  return externalSignal;
 }
 
 export async function openrouterComplete(
@@ -109,48 +41,80 @@ export async function openrouterComplete(
   options: LLMRequestOptions
 ): Promise<LLMResponse> {
   const started = Date.now();
-  const res = await fetch(`${OPENROUTER_BASE_URL}/chat/completions`, {
+  const fetcher = options.fetchFn ?? fetch;
+  const res = await fetcher(`${OPENROUTER_BASE_URL}/chat/completions`, {
     method: "POST",
     headers: buildHeaders(apiKey),
     body: JSON.stringify(buildBody({ ...options, stream: false })),
-    signal: makeSignal(options.timeoutMs, options.signal),
+    signal: makeProviderSignal(options.timeoutMs, options.signal),
   });
 
-  if (!res.ok) throw handleErrorStatus(res.status, res.headers.get("retry-after"));
-
-  const data = await res.json();
-  if (data.error) {
-    throw new ResearchError(
-      `OpenRouter: ${data.error.message ?? data.error}`,
-      "provider_unavailable",
-      { provider: "openrouter" }
-    );
+  if (!res.ok) {
+    const bodyText = await readSafeErrorSnippet(res);
+    throw classifyProviderHttpError({
+      provider: "openrouter",
+      model: options.model,
+      status: res.status,
+      retryAfterHeader: res.headers.get("retry-after"),
+      bodyText,
+    });
   }
 
-  const choice = data.choices?.[0];
-  const content: string = choice?.message?.content ?? "";
+  let data: Record<string, unknown>;
+  try {
+    data = (await res.json()) as Record<string, unknown>;
+  } catch {
+    throw new ResearchError("Invalid JSON response from OpenRouter", "invalid_model_response", {
+      provider: "openrouter",
+      providerCode: "INVALID_PROVIDER_RESPONSE",
+      model: options.model,
+    });
+  }
+
+  if (data.error) {
+    const errObj = data.error as { message?: string; code?: number };
+    throw classifyProviderHttpError({
+      provider: "openrouter",
+      model: options.model,
+      status: typeof errObj.code === "number" ? errObj.code : 502,
+      bodyText: typeof data.error === "string" ? data.error : errObj.message ?? "OpenRouter error",
+    });
+  }
+
+  const choices = data.choices as Array<{ message?: { content?: string } }> | undefined;
+  if (!Array.isArray(choices) || choices.length === 0) {
+    throw new ResearchError("OpenRouter response missing choices", "invalid_model_response", {
+      provider: "openrouter",
+      providerCode: "INVALID_PROVIDER_RESPONSE",
+      model: options.model,
+    });
+  }
+
+  const content: string = choices[0]?.message?.content ?? "";
+  const usage = data.usage as
+    | { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number }
+    | undefined;
   const hasUsage =
-    typeof data.usage?.prompt_tokens === "number" &&
-    typeof data.usage?.completion_tokens === "number";
+    typeof usage?.prompt_tokens === "number" && typeof usage?.completion_tokens === "number";
 
   const promptTokens = hasUsage
-    ? data.usage.prompt_tokens
+    ? usage!.prompt_tokens!
     : estimateTokensFromMessages(options.messages);
   const completionTokens = hasUsage
-    ? data.usage.completion_tokens
+    ? usage!.completion_tokens!
     : estimateTokensFromText(content);
 
   return {
     content,
-    model_used: data.model ?? options.model,
+    model_used: typeof data.model === "string" ? data.model : options.model,
     provider: "openrouter",
     durationMs: Date.now() - started,
-    estimatedCostUsd: computeCostUsd(options.model, promptTokens, completionTokens),
+    estimatedCostUsd: computeModelCostUsd(options.model, promptTokens, completionTokens),
     usage: {
       prompt_tokens: promptTokens,
       completion_tokens: completionTokens,
       total_tokens: hasUsage
-        ? (data.usage.total_tokens ?? promptTokens + completionTokens)
+        ? (usage!.total_tokens ?? promptTokens + completionTokens)
         : promptTokens + completionTokens,
       estimated: !hasUsage,
     },
@@ -163,89 +127,36 @@ export async function openrouterStream(
   onChunk: StreamCallback
 ): Promise<LLMResponse> {
   const started = Date.now();
-  const res = await fetch(`${OPENROUTER_BASE_URL}/chat/completions`, {
+  const fetcher = options.fetchFn ?? fetch;
+  const res = await fetcher(`${OPENROUTER_BASE_URL}/chat/completions`, {
     method: "POST",
     headers: buildHeaders(apiKey),
     body: JSON.stringify(buildBody({ ...options, stream: true })),
-    signal: makeSignal(options.timeoutMs, options.signal),
+    signal: makeProviderSignal(options.timeoutMs, options.signal),
   });
 
-  if (!res.ok) throw handleErrorStatus(res.status, res.headers.get("retry-after"));
-  if (!res.body) {
-    throw new ResearchError("No response body for stream", "provider_unavailable", {
+  if (!res.ok) {
+    const bodyText = await readSafeErrorSnippet(res);
+    throw classifyProviderHttpError({
       provider: "openrouter",
+      model: options.model,
+      status: res.status,
+      retryAfterHeader: res.headers.get("retry-after"),
+      bodyText,
     });
   }
 
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let fullContent = "";
-  let buffer = "";
-  let reportedUsage: { prompt_tokens: number; completion_tokens: number; total_tokens: number } | null = null;
-
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n");
-      buffer = lines.pop() ?? "";
-
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed || !trimmed.startsWith("data:")) continue;
-
-        const payload = trimmed.slice(5).trim();
-        if (payload === "[DONE]") {
-          onChunk("", true);
-          break;
-        }
-
-        try {
-          const parsed = JSON.parse(payload);
-          if (parsed.usage && typeof parsed.usage.total_tokens === "number") {
-            reportedUsage = parsed.usage;
-          }
-          const delta = parsed.choices?.[0]?.delta?.content ?? "";
-          if (delta) {
-            fullContent += delta;
-            onChunk(delta, false);
-          }
-        } catch {
-          // skip partial JSON chunk
-        }
-      }
-    }
-  } finally {
-    reader.releaseLock();
-  }
-
-  const promptTokens = reportedUsage
-    ? reportedUsage.prompt_tokens
-    : estimateTokensFromMessages(options.messages);
-  const completionTokens = reportedUsage
-    ? reportedUsage.completion_tokens
-    : estimateTokensFromText(fullContent);
-
-  return {
-    content: fullContent,
-    model_used: options.model,
+  return consumeProviderSSEStream({
     provider: "openrouter",
-    durationMs: Date.now() - started,
-    estimatedCostUsd: computeCostUsd(options.model, promptTokens, completionTokens),
-    usage: {
-      prompt_tokens: promptTokens,
-      completion_tokens: completionTokens,
-      total_tokens: reportedUsage
-        ? reportedUsage.total_tokens
-        : promptTokens + completionTokens,
-      estimated: !reportedUsage,
-    },
-  };
+    options,
+    res,
+    onChunk,
+    startedAt: started,
+  });
 }
 
-const FREE_MODEL_ROTATION = [
+export const FREE_MODEL_ROTATION = [
+  "meta-llama/llama-3.3-70b-instruct:free",
   "z-ai/glm-4.5-air:free",
   "google/gemma-4-31b-it:free",
   "minimax/minimax-m2.5:free",
@@ -253,21 +164,14 @@ const FREE_MODEL_ROTATION = [
   "openai/gpt-oss-120b:free",
 ];
 
-async function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
-  if (signal?.aborted) {
-    throw new ResearchError("Request cancelled", "research_cancelled", { retryable: false });
-  }
-  await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(new ResearchError("Request cancelled", "research_cancelled", { retryable: false }));
-    };
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
+function shouldRotateFreeModel(err: ResearchError, currentModel: string): boolean {
+  if (!currentModel.endsWith(":free")) return false;
+  return (
+    err.statusCode === 429 ||
+    err.kind === "provider_rate_limit" ||
+    err.providerCode === "RATE_LIMITED" ||
+    err.providerCode === "MODEL_UNAVAILABLE"
+  );
 }
 
 export async function openrouterWithRetry(
@@ -278,6 +182,15 @@ export async function openrouterWithRetry(
   let lastError: ResearchError | null = null;
 
   for (let attempt = 0; attempt <= RETRY_CONFIG.maxRetries; attempt++) {
+    if (options.signal?.aborted) {
+      throw new ResearchError("Request cancelled", "research_cancelled", {
+        provider: "openrouter",
+        providerCode: "REQUEST_CANCELLED",
+        model: options.model,
+        retryable: false,
+      });
+    }
+
     if (attempt > 0 && options.onHttpAttempt) {
       const allowed = options.onHttpAttempt({
         model: options.model,
@@ -289,31 +202,37 @@ export async function openrouterWithRetry(
           lastError ??
           new ResearchError("Model call budget exhausted during retry", "budget_exhausted", {
             provider: "openrouter",
+            model: options.model,
             retryable: false,
           })
         );
       }
     }
+
     try {
       if (options.stream && onChunk) {
         return await openrouterStream(apiKey, options, onChunk);
       }
       return await openrouterComplete(apiKey, options);
     } catch (err) {
-      if (options.signal?.aborted) throw err;
-      lastError =
-        err instanceof ResearchError
-          ? err
-          : err instanceof DOMException && err.name === "TimeoutError"
-            ? new ResearchError("OpenRouter request timed out", "provider_timeout", {
-                provider: "openrouter",
-              })
-            : new ResearchError(String(err), "provider_unavailable", { provider: "openrouter" });
+      lastError = normalizeThrownProviderError(err, "openrouter", options.model, options.signal);
+      if (lastError.kind === "research_cancelled") throw lastError;
 
-      if (lastError.statusCode === 429 || lastError.kind === "provider_rate_limit") {
+      // Rotate across free models only (never silently escalate to paid models)
+      if (shouldRotateFreeModel(lastError, options.model) && lastError.providerCode !== "BILLING_REQUIRED") {
+        if (lastError.retryAfterMs && lastError.retryAfterMs <= RETRY_CONFIG.maxDelayMs) {
+          await sleepWithAbortSignal(Math.min(lastError.retryAfterMs, 1500), options.signal);
+        }
         const alternates = FREE_MODEL_ROTATION.filter((m) => m !== options.model);
         let rotAttempt = 0;
         for (const alternateModel of alternates) {
+          if (options.signal?.aborted) {
+            throw new ResearchError("Request cancelled", "research_cancelled", {
+              provider: "openrouter",
+              providerCode: "REQUEST_CANCELLED",
+              retryable: false,
+            });
+          }
           rotAttempt += 1;
           if (options.onHttpAttempt) {
             const allowed = options.onHttpAttempt({
@@ -330,15 +249,15 @@ export async function openrouterWithRetry(
             }
             return await openrouterComplete(apiKey, altOptions);
           } catch (altErr) {
-            if (options.signal?.aborted) throw altErr;
-            const altError =
-              altErr instanceof ResearchError
-                ? altErr
-                : new ResearchError(String(altErr), "provider_unavailable", {
-                    provider: "openrouter",
-                  });
+            const altError = normalizeThrownProviderError(
+              altErr,
+              "openrouter",
+              alternateModel,
+              options.signal
+            );
+            if (altError.kind === "research_cancelled") throw altError;
             lastError = altError;
-            if (altError.statusCode !== 429 && altError.kind !== "provider_rate_limit") break;
+            if (!shouldRotateFreeModel(altError, alternateModel)) break;
           }
         }
         break;
@@ -346,12 +265,13 @@ export async function openrouterWithRetry(
 
       if (!lastError.retryable || attempt === RETRY_CONFIG.maxRetries) break;
 
+      const retryAfterMs = lastError.retryAfterMs ?? 0;
       const jitter = Math.floor(Math.random() * 250);
       const delay = Math.min(
-        RETRY_CONFIG.baseDelayMs * Math.pow(2, attempt) + jitter,
+        Math.max(retryAfterMs, RETRY_CONFIG.baseDelayMs * Math.pow(2, attempt) + jitter),
         RETRY_CONFIG.maxDelayMs
       );
-      await sleepWithSignal(delay, options.signal);
+      await sleepWithAbortSignal(delay, options.signal);
     }
   }
 
@@ -359,6 +279,8 @@ export async function openrouterWithRetry(
     lastError ??
     new ResearchError("OpenRouter: all retries exhausted", "provider_unavailable", {
       provider: "openrouter",
+      providerCode: "PROVIDER_UNAVAILABLE",
+      model: options.model,
     })
   );
 }

@@ -4,6 +4,7 @@ import { getEngineEnvConfig } from "../config";
 import { ResearchError } from "../errors";
 import { logWarn } from "../logger";
 import type { ResearchSearchResult } from "../types";
+import { parseRetryAfterMs, sleepWithAbortSignal } from "../providers/http-utils";
 import { BoundedTTLCache } from "./cache";
 import { extractDomain, normalizeQueryText, normalizeUrl, stripHtmlEntities } from "./normalization";
 import { classifySourceCategory } from "./ranking";
@@ -136,12 +137,14 @@ export async function searchSearxng(
       });
 
       if (res.status === 429) {
+        const retryAfterMs = parseRetryAfterMs(res.headers.get("retry-after"));
         lastErr = new ResearchError("SearXNG rate limit exceeded", "rate_limited", {
           provider: "searxng",
           statusCode: 429,
+          retryAfterMs,
         });
         if (attempt === 0) {
-          await new Promise((r) => setTimeout(r, 800));
+          await sleepWithAbortSignal(Math.min(retryAfterMs ?? 800, 1500), params.signal);
           continue;
         }
         throw lastErr;
@@ -155,7 +158,15 @@ export async function searchSearxng(
         });
       }
 
-      const rawJson = await res.json();
+      let rawJson: unknown;
+      try {
+        rawJson = await res.json();
+      } catch {
+        throw new ResearchError("Invalid SearXNG JSON payload", "search_unavailable", {
+          provider: "searxng",
+          retryable: false,
+        });
+      }
       const parsed = SearxngResponseSchema.safeParse(rawJson);
       if (!parsed.success) {
         throw new ResearchError("Invalid SearXNG JSON payload", "search_unavailable", {
@@ -231,7 +242,7 @@ export async function searchSearxng(
         );
       }
       if (!lastErr.retryable || attempt === 1) break;
-      await new Promise((r) => setTimeout(r, 400));
+      await sleepWithAbortSignal(400, params.signal);
     }
   }
 

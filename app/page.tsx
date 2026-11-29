@@ -476,6 +476,7 @@ export default function HomePage() {
   const [authSubmitting, setAuthSubmitting] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const activeResearchIdRef = useRef<string | null>(null);
+  const submittingRef = useRef(false);
   const scrollAnchorRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const isNearBottomRef = useRef(true);
@@ -520,6 +521,7 @@ export default function HomePage() {
   );
 
   const handleStop = useCallback(() => {
+    submittingRef.current = false;
     const activeId = activeResearchIdRef.current;
     if (activeId) {
       fetch(`/api/research/${encodeURIComponent(activeId)}/cancel`, {
@@ -543,6 +545,7 @@ export default function HomePage() {
   }, [updateLastAssistant, clearActiveRun]);
 
   const handleNewThread = useCallback(() => {
+    submittingRef.current = false;
     activeResearchIdRef.current = null;
     clearActiveRun();
     abortRef.current?.abort();
@@ -555,18 +558,26 @@ export default function HomePage() {
     async (entry: HistoryEntry) => {
       abortRef.current?.abort();
       abortRef.current = null;
+      submittingRef.current = false;
 
       setWorkflowMode(entry.workflowMode);
       let cached =
         (entry.cacheKey ? getCachedByKey(entry.cacheKey) : null) ??
         getCached(entry.query, entry.workflowMode, entry.mode, entry.model);
 
+      let runMeta: { state?: string; errorMessage?: string; partialReason?: string } | null = null;
       if (!cached && entry.researchId) {
         try {
           const res = await fetch(`/api/research/${encodeURIComponent(entry.researchId)}/report`);
           if (res.ok) {
             const data = await res.json();
             if (data?.report) cached = data.report as ResearchResult;
+          } else {
+            const metaRes = await fetch(`/api/research/${encodeURIComponent(entry.researchId)}`);
+            if (metaRes.ok) {
+              const metaData = await metaRes.json();
+              if (metaData?.run) runMeta = metaData.run;
+            }
           }
         } catch {
           // ignore network error
@@ -600,6 +611,41 @@ export default function HomePage() {
           isLoading: false,
           isStreaming: false,
           statusMessage: null,
+        });
+        setMessages([userMsg, assistantMsg]);
+        setQuery("");
+      } else if (runMeta && entry.researchId) {
+        const userMsg: ChatMessage = {
+          id: generateId(),
+          role: "user",
+          timestamp: entry.timestamp,
+          query: entry.query,
+          sections: [],
+          sources: [],
+          fullResult: null,
+          streamingText: "",
+          steps: [],
+          showSteps: false,
+          statusMessage: null,
+          isStreaming: false,
+          isLoading: false,
+          error: null,
+        };
+        const isTerminal =
+          runMeta.state === "COMPLETED" ||
+          runMeta.state === "PARTIAL" ||
+          runMeta.state === "FAILED" ||
+          runMeta.state === "CANCELLED";
+        const assistantMsg = createAssistantMessage({
+          researchId: entry.researchId,
+          isLoading: !isTerminal,
+          isStreaming: false,
+          showSteps: !isTerminal,
+          statusMessage: isTerminal ? null : `Status: ${runMeta.state ?? "IN_PROGRESS"}`,
+          error:
+            runMeta.state === "FAILED" || runMeta.state === "CANCELLED"
+              ? runMeta.errorMessage || runMeta.partialReason || `Research ${runMeta.state.toLowerCase()}`
+              : null,
         });
         setMessages([userMsg, assistantMsg]);
         setQuery("");
@@ -742,7 +788,8 @@ export default function HomePage() {
       baseMessages?: ChatMessage[]
     ) => {
       const currentQuery = rawQuery.trim();
-      if (!currentQuery) return;
+      if (!currentQuery || submittingRef.current) return;
+      submittingRef.current = true;
 
       const activeWorkflow = overrideWorkflowMode ?? workflowMode;
       const sourceMessages = baseMessages ?? messages;
@@ -784,6 +831,7 @@ export default function HomePage() {
           setMessages([...sourceMessages, userMsg, assistantMsg]);
           setQuery("");
           setHistory(getHistory());
+          submittingRef.current = false;
           return;
         }
       }
@@ -798,6 +846,15 @@ export default function HomePage() {
       const abort = new AbortController();
       abortRef.current = abort;
 
+      const idempotencyKey =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? crypto.randomUUID()
+          : `req_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+
+      let receivedAnyToken = false;
+      let receivedResult = false;
+      let receivedError = false;
+
       try {
         const res = await fetch("/api/research", {
           method: "POST",
@@ -808,6 +865,7 @@ export default function HomePage() {
             mode,
             model: selectedModel,
             webSearchEnabled,
+            idempotencyKey,
             files,
             conversationHistory,
           }),
@@ -865,12 +923,14 @@ export default function HomePage() {
             setWorkflowMode(nextMode);
           },
           onToken: (text) => {
+            if (text) receivedAnyToken = true;
             updateLastAssistant((msg) => ({
               streamingText: msg.streamingText + text,
               statusMessage: null,
             }));
           },
           onResult: (result) => {
+            receivedResult = true;
             clearActiveRun();
             activeResearchIdRef.current = null;
             const sections = toResponseSections(result);
@@ -892,8 +952,12 @@ export default function HomePage() {
             setHistory(getHistory());
           },
           onError: (message) => {
+            receivedError = true;
             clearActiveRun();
             activeResearchIdRef.current = null;
+            if (!receivedAnyToken && !receivedResult) {
+              setQuery((prev) => prev || currentQuery);
+            }
             updateLastAssistant(() => ({
               error: message,
               isLoading: false,
@@ -910,7 +974,7 @@ export default function HomePage() {
               statusMessage: null,
               showSteps: false,
               sections:
-                msg.sections.length === 0 && msg.streamingText
+                !receivedError && msg.sections.length === 0 && msg.streamingText
                   ? [{ type: "paragraph", content: msg.streamingText }]
                   : msg.sections,
             }));
@@ -923,18 +987,23 @@ export default function HomePage() {
           isStreaming: false,
           statusMessage: null,
           sections:
-            msg.sections.length === 0 && msg.streamingText
+            !receivedError && msg.sections.length === 0 && msg.streamingText
               ? [{ type: "paragraph", content: msg.streamingText }]
               : msg.sections,
         }));
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") return;
+        if (!receivedAnyToken && !receivedResult) {
+          setQuery((prev) => prev || currentQuery);
+        }
         updateLastAssistant(() => ({
           isLoading: false,
           isStreaming: false,
           statusMessage: null,
           error: err instanceof Error ? err.message : "Something went wrong",
         }));
+      } finally {
+        submittingRef.current = false;
       }
     },
     [
