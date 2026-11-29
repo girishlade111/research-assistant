@@ -381,6 +381,19 @@ export default function HomePage() {
         setHistory(merged);
       })
       .catch(() => {});
+
+    fetch("/api/health")
+      .then((res) => (res.ok || res.status === 503 ? res.json() : null))
+      .then((data) => {
+        if (data?.capabilities) {
+          setCapabilities({
+            chat: Boolean(data.capabilities.chat),
+            search: Boolean(data.capabilities.search),
+            deepResearch: Boolean(data.capabilities.deepResearch),
+          });
+        }
+      })
+      .catch(() => {});
   }, [getHistory]);
 
   // ── Composer & Agent State ───────────────────────────────────
@@ -559,10 +572,11 @@ export default function HomePage() {
           runMeta.state === "CANCELLED";
         const assistantMsg = createAssistantMessage({
           researchId: entry.researchId,
-          isLoading: !isTerminal,
+          isLoading: false,
           isStreaming: false,
           showSteps: !isTerminal,
-          statusMessage: isTerminal ? null : `Status: ${runMeta.state ?? "IN_PROGRESS"}`,
+          resumable: !isTerminal,
+          statusMessage: isTerminal ? null : `Interrupted in ${runMeta.state ?? "IN_PROGRESS"} stage`,
           error:
             runMeta.state === "FAILED" || runMeta.state === "CANCELLED"
               ? runMeta.errorMessage || runMeta.partialReason || `Research ${runMeta.state.toLowerCase()}`
@@ -695,6 +709,101 @@ export default function HomePage() {
       )
     );
   }, []);
+
+  const handleResumeRun = useCallback(
+    async (researchId: string) => {
+      abortRef.current?.abort();
+      const abort = new AbortController();
+      abortRef.current = abort;
+      activeResearchIdRef.current = researchId;
+      updateLastAssistant(() => ({
+        isLoading: true,
+        resumable: false,
+        showSteps: true,
+        error: null,
+        statusMessage: "Resuming interrupted research...",
+      }));
+      try {
+        const resumeRes = await fetch(`/api/research/${encodeURIComponent(researchId)}/resume`, {
+          method: "POST",
+          signal: abort.signal,
+        });
+        if (!resumeRes.ok) {
+          const data = await resumeRes.json().catch(() => ({}));
+          throw new Error(data?.error || `Failed to resume (${resumeRes.status})`);
+        }
+        const streamRes = await fetch(`/api/research/${encodeURIComponent(researchId)}/stream`, {
+          signal: abort.signal,
+        });
+        if (!streamRes.ok) {
+          throw new Error(`Failed to reconnect stream (${streamRes.status})`);
+        }
+        await readSSEStream(streamRes, {
+          onStatus: (message) => {
+            if (message) updateLastAssistant(() => ({ statusMessage: message }));
+          },
+          onStep: (step) => {
+            updateLastAssistant((msg) => {
+              const existingIdx = msg.steps.findIndex((s) => s.id === step.id);
+              const nextSteps = [...msg.steps];
+              if (existingIdx >= 0) nextSteps[existingIdx] = step;
+              else nextSteps.push(step);
+              return { steps: nextSteps };
+            });
+          },
+          onWorkflowMode: ({ mode: nextMode }) => setWorkflowMode(nextMode),
+          onToken: (text) => {
+            updateLastAssistant((msg) => ({
+              streamingText: msg.streamingText + text,
+              statusMessage: null,
+            }));
+          },
+          onResult: (result) => {
+            clearActiveRun();
+            activeResearchIdRef.current = null;
+            updateLastAssistant(() => ({
+              streamingText: "",
+              fullResult: result,
+              sections: toResponseSections(result),
+              sources: result.sources,
+              steps: result.metadata.steps ?? [],
+              statusMessage: null,
+            }));
+            setHistory(getHistory());
+          },
+          onError: (message) => {
+            clearActiveRun();
+            activeResearchIdRef.current = null;
+            updateLastAssistant(() => ({
+              error: message,
+              isLoading: false,
+              isStreaming: false,
+              statusMessage: null,
+            }));
+          },
+          onDone: () => {
+            clearActiveRun();
+            activeResearchIdRef.current = null;
+            updateLastAssistant(() => ({
+              isLoading: false,
+              isStreaming: false,
+              statusMessage: null,
+              showSteps: false,
+            }));
+          },
+        });
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        updateLastAssistant(() => ({
+          isLoading: false,
+          isStreaming: false,
+          statusMessage: null,
+          error: err instanceof Error ? err.message : "Failed to resume research",
+        }));
+      }
+    },
+    [clearActiveRun, getHistory, updateLastAssistant]
+  );
 
   const handleClearHistory = useCallback(() => {
     clearHistory();
@@ -1086,6 +1195,7 @@ export default function HomePage() {
                     onExport={handleExport}
                     onToggleSteps={toggleSteps}
                     onRegenerate={handleRegenerate}
+                    onResumeRun={handleResumeRun}
                   />
                 ))}
                 <div ref={scrollAnchorRef} />
@@ -1095,6 +1205,21 @@ export default function HomePage() {
             {/* Bottom Composer */}
             <div className="shrink-0 px-4 pb-4 pt-2 bg-background">
               <div className="mx-auto w-full max-w-3xl">
+                {capabilities &&
+                  ((workflowMode === "research" && !capabilities.deepResearch) ||
+                    (workflowMode !== "research" && webSearchEnabled && !capabilities.search) ||
+                    !capabilities.chat) && (
+                    <div
+                      role="status"
+                      className="mb-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-200"
+                    >
+                      {!capabilities.chat
+                        ? "AI provider unavailable. Configure an API key to send messages."
+                        : workflowMode === "research" && !capabilities.deepResearch
+                          ? "Deep research infrastructure offline (SearXNG/Crawl4AI unreachable). Normal chat works."
+                          : "Web search service offline (SearXNG unreachable); chat answers will not cite live web results."}
+                    </div>
+                  )}
                 <SearchInput
                   value={query}
                   onChange={setQuery}
@@ -1107,7 +1232,7 @@ export default function HomePage() {
                   onToggleWebSearch={() => setWebSearchEnabled((v) => !v)}
                 />
                 <p className="mt-2 text-center text-[11px] text-muted-foreground/70">
-                  ResAgent can make mistakes. Verify important information.
+                  Prompts and attached file excerpts are sent to external AI providers. Do not upload secrets or sensitive personal data.
                 </p>
               </div>
             </div>

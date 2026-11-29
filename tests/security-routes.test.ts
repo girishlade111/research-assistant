@@ -200,10 +200,34 @@ describe("Phase 0N: Route Enumeration, Proxy Default-Deny, CSRF & Persistent Rat
       const repo2 = new SqliteResearchRepository(dbPath);
       setResearchRepositoryForTest(repo2);
       expect(() => enforceRateLimit(req, "auth_login")).toThrow(/Rate limit/i);
+
+      // Spoofing X-Forwarded-For without RESEARCH_TRUST_PROXY_HEADERS must not bypass lockout
+      const spoofedReq = new Request("https://app.example.com/api/auth/session", {
+        headers: { "x-forwarded-for": "203.0.113.99" },
+      });
+      expect(() => enforceRateLimit(spoofedReq, "auth_login")).toThrow(/Rate limit/i);
       repo2.close();
     } finally {
       setResearchRepositoryForTest(null);
       fsModule.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it("redacts sensitive query, quote, and nested secret keys below debug level", async () => {
+    const { redactObject } = await import("@/lib/engine/logger");
+    const sample = {
+      query: "confidential merger target",
+      nested: {
+        exactQuote: "verbatim sensitive text",
+        snippet: "private snippet",
+        apiCredential: "secret-abc",
+      },
+    };
+    const infoView = redactObject(sample, 0, "info") as Record<string, unknown>;
+    expect(String(infoView.query)).toMatch(/REDACTED_CONTENT/);
+    const nested = infoView.nested as Record<string, unknown>;
+    expect(String(nested.exactQuote)).toMatch(/REDACTED_CONTENT/);
+    expect(String(nested.snippet)).toMatch(/REDACTED_CONTENT/);
+    expect(nested.apiCredential).toBe("[REDACTED]");
   });
 });
