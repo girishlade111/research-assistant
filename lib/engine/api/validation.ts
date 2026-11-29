@@ -141,9 +141,14 @@ export function errorJsonResponse(err: unknown, access?: AccessContext): NextRes
       success: false,
       error: resErr.message,
       code: resErr.kind,
+      ...(resErr.providerCode ? { providerCode: resErr.providerCode } : {}),
     },
     { status }
   );
+  if (status === 429) {
+    const retrySec = Math.max(1, Math.ceil((resErr.retryAfterMs ?? 60_000) / 1000));
+    response.headers.set("Retry-After", String(retrySec));
+  }
   if (access) attachSessionCookie(response, access);
   return response;
 }

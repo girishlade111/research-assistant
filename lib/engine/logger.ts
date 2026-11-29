@@ -1,6 +1,29 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { getEngineEnvConfig } from "./config";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
+
+export interface LogCorrelationContext {
+  requestId?: string;
+  researchId?: string;
+  stage?: string;
+  provider?: string;
+  model?: string;
+}
+
+const correlationStorage = new AsyncLocalStorage<LogCorrelationContext>();
+
+export function withLogContext<T>(
+  ctx: LogCorrelationContext,
+  fn: () => T
+): T {
+  const parent = correlationStorage.getStore() ?? {};
+  return correlationStorage.run({ ...parent, ...ctx }, fn);
+}
+
+export function getLogContext(): LogCorrelationContext {
+  return correlationStorage.getStore() ?? {};
+}
 
 const LEVEL_RANK: Record<LogLevel, number> = {
   debug: 10,
@@ -23,6 +46,13 @@ const SECRET_KEYS = new Set([
   "accessSecret",
 ]);
 
+const CONTENT_KEYS = new Set([
+  "exactquote",
+  "rawcontent",
+  "attachmentcontent",
+  "prompt",
+]);
+
 export function redactString(input: string): string {
   return input
     .replace(/Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi, "Bearer [REDACTED]")
@@ -31,12 +61,12 @@ export function redactString(input: string): string {
     .replace(/sk-[A-Za-z0-9]{16,}/gi, "sk-[REDACTED]");
 }
 
-export function redactObject(value: unknown, depth: number = 0): unknown {
+export function redactObject(value: unknown, depth: number = 0, level: LogLevel = "info"): unknown {
   if (depth > 5) return "[TRUNCATED]";
   if (typeof value === "string") return redactString(value);
   if (value === null || typeof value !== "object") return value;
   if (Array.isArray(value)) {
-    return value.slice(0, 25).map((item) => redactObject(item, depth + 1));
+    return value.slice(0, 25).map((item) => redactObject(item, depth + 1, level));
   }
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
@@ -48,11 +78,14 @@ export function redactObject(value: unknown, depth: number = 0): unknown {
       normalized.includes("apikey") ||
       normalized.includes("api_key") ||
       normalized.includes("token") ||
-      normalized.includes("authorization")
+      normalized.includes("authorization") ||
+      normalized.includes("cookie")
     ) {
       out[k] = "[REDACTED]";
+    } else if (level !== "debug" && CONTENT_KEYS.has(normalized) && typeof v === "string") {
+      out[k] = `[REDACTED_CONTENT len=${v.length}]`;
     } else {
-      out[k] = redactObject(v, depth + 1);
+      out[k] = redactObject(v, depth + 1, level);
     }
   }
   return out;
@@ -69,11 +102,17 @@ export function logEvent(
   meta?: Record<string, unknown>
 ): void {
   if (!shouldLog(level)) return;
+  const ctx = getLogContext();
+  const mergedMeta =
+    Object.keys(ctx).length > 0 || meta
+      ? { ...ctx, ...(meta ?? {}) }
+      : undefined;
+
   const entry = {
     ts: new Date().toISOString(),
     level,
     msg: redactString(message),
-    ...(meta ? { meta: redactObject(meta) } : {}),
+    ...(mergedMeta ? { meta: redactObject(mergedMeta, 0, level) } : {}),
   };
   const serialized = JSON.stringify(entry);
   if (level === "error") {

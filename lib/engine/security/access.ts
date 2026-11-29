@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { getEngineEnvConfig } from "../config";
 import { ResearchError } from "../errors";
+import { getResearchRepository } from "../run/store";
 
 const SESSION_COOKIE_NAME = "resagent_session";
 const RATE_WINDOW_MS = 60_000;
@@ -65,6 +66,10 @@ function isLocalhostHost(hostHeader: string | null): boolean {
 }
 
 export function validateSameOrigin(req: Request): boolean {
+  const secFetchSite = req.headers.get("sec-fetch-site")?.trim().toLowerCase();
+  if (secFetchSite === "cross-site") {
+    return false;
+  }
   const origin = req.headers.get("origin");
   if (!origin) return true; // Non-browser / direct API clients with Bearer auth
   const host = req.headers.get("host");
@@ -164,16 +169,46 @@ export function enforceRateLimit(req: Request, keySuffix: string = "global"): vo
   const ip = getClientIp(req);
   const key = `${ip}:${keySuffix}`;
   const now = Date.now();
-  const bucket = rateBuckets.get(key);
+  const isAuthAttempt = keySuffix === "auth_login";
+  const maxReqs = isAuthAttempt ? 10 : MAX_REQUESTS_PER_WINDOW;
+  const lockoutMs = isAuthAttempt ? 5 * 60_000 : 0;
 
+  try {
+    const repo = getResearchRepository() as unknown as {
+      checkAndIncrementRateLimit?: (
+        k: string,
+        nowMs: number,
+        winMs: number,
+        max: number,
+        lockMs: number
+      ) => { allowed: boolean; count: number; retryAfterMs: number };
+    };
+    if (typeof repo?.checkAndIncrementRateLimit === "function") {
+      const verdict = repo.checkAndIncrementRateLimit(key, now, RATE_WINDOW_MS, maxReqs, lockoutMs);
+      if (!verdict.allowed) {
+        throw new ResearchError("Rate limit exceeded; please slow down", "rate_limited", {
+          statusCode: 429,
+          retryAfterMs: verdict.retryAfterMs,
+          retryable: true,
+        });
+      }
+      return;
+    }
+  } catch (err) {
+    if (err instanceof ResearchError) throw err;
+    // Fall back to in-memory bucket if DB handle is unavailable
+  }
+
+  const bucket = rateBuckets.get(key);
   if (!bucket || bucket.resetAt <= now) {
     rateBuckets.set(key, { count: 1, resetAt: now + RATE_WINDOW_MS });
     return;
   }
 
-  if (bucket.count >= MAX_REQUESTS_PER_WINDOW) {
+  if (bucket.count >= maxReqs) {
     throw new ResearchError("Rate limit exceeded; please slow down", "rate_limited", {
       statusCode: 429,
+      retryAfterMs: Math.max(1000, bucket.resetAt - now),
       retryable: true,
     });
   }
