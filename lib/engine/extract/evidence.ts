@@ -58,6 +58,44 @@ export function verifyQuoteInText(quote: string, sourceBody: string): boolean {
   return cleanQuote.length >= 12 && cleanBody.includes(cleanQuote);
 }
 
+export function locateQuoteOffsets(
+  quote: string,
+  sourceBody: string
+): { startOffset: number; endOffset: number } | null {
+  if (!quote || !sourceBody) return null;
+  const exactIdx = sourceBody.indexOf(quote);
+  if (exactIdx >= 0) {
+    return { startOffset: exactIdx, endOffset: exactIdx + quote.length };
+  }
+  const lowerIdx = sourceBody.toLowerCase().indexOf(quote.toLowerCase());
+  if (lowerIdx >= 0) {
+    return { startOffset: lowerIdx, endOffset: lowerIdx + quote.length };
+  }
+  return null;
+}
+
+export function verifyQuoteOffsets(
+  quote: string,
+  sourceBody: string,
+  startOffset?: number,
+  endOffset?: number
+): boolean {
+  if (startOffset === undefined && endOffset === undefined) return true;
+  if (
+    startOffset === undefined ||
+    endOffset === undefined ||
+    !Number.isInteger(startOffset) ||
+    !Number.isInteger(endOffset) ||
+    startOffset < 0 ||
+    endOffset <= startOffset ||
+    endOffset > sourceBody.length
+  ) {
+    return false;
+  }
+  const slice = sourceBody.slice(startOffset, endOffset);
+  return normalizeWhitespace(slice) === normalizeWhitespace(quote);
+}
+
 /**
  * Converts uploaded user files into normalized CrawledDocument-equivalent entries
  * and preserves page references ONLY if provided by the parser (never invented).
@@ -145,6 +183,7 @@ function deterministicFallbackExtraction(
     const quote = sentences[0] || p.text.slice(0, 260).trim();
     if (quote.length < 20) continue;
 
+    const offsets = locateQuoteOffsets(quote, p.text);
     out.push({
       id: `ev-${crypto.randomUUID().slice(0, 10)}`,
       sourceId: p.sourceId,
@@ -152,6 +191,7 @@ function deterministicFallbackExtraction(
       researchQuestionId: selectQuestionIdForPassage(p, plan.subQuestions, idx),
       claimText: quote,
       exactQuote: quote,
+      ...(offsets ? { startOffset: offsets.startOffset, endOffset: offsets.endOffset } : {}),
       surroundingContext: p.text.slice(0, 500),
       sourceContentHash: p.contentHash,
       sourceLocation: p.location,
@@ -327,6 +367,7 @@ export async function extractEvidenceFromDocuments(params: {
         ? item.researchQuestionId
         : params.plan.subQuestions[0]?.id ?? "q1";
 
+      const offsets = locateQuoteOffsets(item.exactQuote.trim(), doc.text || doc.markdown);
       extracted.push({
         id: `ev-${crypto.randomUUID().slice(0, 10)}`,
         sourceId: doc.sourceId,
@@ -334,6 +375,7 @@ export async function extractEvidenceFromDocuments(params: {
         researchQuestionId: validQuestionId,
         claimText: item.claimText.trim(),
         exactQuote: item.exactQuote.trim(),
+        ...(offsets ? { startOffset: offsets.startOffset, endOffset: offsets.endOffset } : {}),
         surroundingContext: [item.dateContext, item.versionContext, item.unitContext]
           .filter(Boolean)
           .join(" | ") || undefined,

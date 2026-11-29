@@ -3,7 +3,6 @@ import { runSingleAgent } from "@/lib/engine/agent";
 import { enqueueResearchJob } from "@/lib/engine/run/worker";
 import { getResearchEventHub } from "@/lib/engine/run/events";
 import { getResearchRepository } from "@/lib/engine/run/store";
-import { isSimpleGreeting } from "@/lib/engine/research/intent";
 import {
   authenticateRequest,
   attachSessionCookie,

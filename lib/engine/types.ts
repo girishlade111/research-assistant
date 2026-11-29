@@ -162,6 +162,9 @@ export interface FileContext {
   fileType: string;
   content: string;
   pageCount?: number;
+  processedPages?: number;
+  truncated?: boolean;
+  truncationReason?: string;
 }
 
 // ── Intent, Plan, Questions & Queries ──────────────────────────
@@ -235,6 +238,8 @@ export interface Evidence {
   researchQuestionId: string;
   claimText: string;
   exactQuote: string;
+  startOffset?: number;
+  endOffset?: number;
   surroundingContext?: string;
   sourceContentHash: string;
   sourceLocation?: string;
@@ -426,11 +431,40 @@ export type StreamCallback = (chunk: string, done: boolean) => void;
 
 // ── Context ────────────────────────────────────────────────────
 
+export interface ContextBudgetAttachmentInfo {
+  fileName: string;
+  receivedChars: number;
+  includedChars: number;
+  truncated: boolean;
+  pageCount?: number;
+  processedPages?: number;
+  reason?: string;
+}
+
+export interface ContextBudgetReport {
+  modelId: string;
+  modelContextWindow: number;
+  reservedOutputTokens: number;
+  safetyMarginTokens: number;
+  availableBudgetTokens: number;
+  estimatedTokensUsed: number;
+  totalContentCharsReceived: number;
+  selectedChars: number;
+  omittedChars: number;
+  truncated: boolean;
+  truncationReasons: string[];
+  attachments: ContextBudgetAttachmentInfo[];
+  conversationTurnsReceived: number;
+  conversationTurnsSelected: number;
+  conversationTurnsOmitted: number;
+}
+
 export interface BuiltContext {
   text: string;
   sourceCount: number;
   estimatedTokens: number;
   sources: SearchResult[];
+  budgetReport?: ContextBudgetReport;
 }
 
 // ── Response (UI-compatible + extended provenance) ─────────────
@@ -485,6 +519,7 @@ export interface ResearchResult {
     citationValidation?: CitationValidationSummary;
     qualityGatePassed?: boolean;
     qualityNotes?: string[];
+    contextBudget?: ContextBudgetReport;
     generatedAt?: string;
     query?: string;
   };

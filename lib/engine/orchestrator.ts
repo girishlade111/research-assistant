@@ -213,7 +213,9 @@ export async function runDeepResearchOrchestrator(
     // ── UNDERSTANDING ───────────────────────────────────────────
     const step1Start = Date.now();
     if (!stateData.intent) {
-      transitionTo("UNDERSTANDING");
+      if (isPermittedTransition(currentState, "UNDERSTANDING")) {
+        transitionTo("UNDERSTANDING");
+      }
       emitStep({
         id: "understand",
         title: "Understand query",
@@ -233,13 +235,15 @@ export async function runDeepResearchOrchestrator(
         budget,
         signal,
       });
-      saveCheckpointNow("UNDERSTANDING");
+      saveCheckpointNow(currentState === "QUEUED" || currentState === "VALIDATING" ? "UNDERSTANDING" : currentState);
     }
 
     // ── PLANNING ────────────────────────────────────────────────
     checkCancelled();
     if (!stateData.plan) {
-      transitionTo("PLANNING");
+      if (isPermittedTransition(currentState, "PLANNING")) {
+        transitionTo("PLANNING");
+      }
       emitStatus("Decomposing into sub-questions and search queries...");
 
       stateData.plan = await generateResearchPlan({
@@ -299,265 +303,293 @@ export async function runDeepResearchOrchestrator(
         budget.recordRoundStart(activeRound);
         emit("round_started", { round: activeRound, maxRounds: budget.limits.maxRounds });
 
-        // 1. SEARCHING
-        transitionTo("SEARCHING");
-        emitStep({
-          id: "search",
-          title: "Search & collect sources",
-          detail: `Round ${activeRound}: running ${pendingQueries.length} search query(ies)`,
-          status: "running",
-        });
-        emitStatus(`Searching sources (round ${activeRound}/${budget.limits.maxRounds})...`);
+        const resumingMidRound =
+          pendingQueries.length === 0 &&
+          (currentState === "COLLECTING" ||
+            currentState === "EXTRACTING" ||
+            currentState === "VERIFYING" ||
+            currentState === "REFLECTING");
 
-        for (const pq of pendingQueries) {
-          checkCancelled();
-          if (!budget.tryReserveSearch()) {
-            partialReason = partialReason ?? "Search query budget exhausted";
-            break;
-          }
-          emit("query_started", { queryId: pq.id, query: pq.query, round: activeRound });
-
-          let outcome;
-          try {
-            outcome = await searchFn(
-              {
-                query: pq.query,
-                mode,
-                maxResults: 10,
-                searchTerms: [pq.query],
-                language: pq.language,
-                freshness: pq.freshness,
-                categories: pq.categories,
-                questionId: pq.questionId,
-                includeArxiv:
-                  intent.researchKind === "academic" || intent.researchKind === "scientific",
-              },
-              signal
-            );
-            budget.commitSearch(true);
-          } catch (err) {
-            budget.commitSearch(false);
-            if (err instanceof ResearchError && err.kind === "research_cancelled") throw err;
-            emit("warning", {
-              message: `Search query "${pq.query}" failed: ${err instanceof Error ? err.message : String(err)}`,
-            });
-            continue;
-          }
-
-          stateData.executedQueries.push(pq);
-          repository.saveSearchQuery(researchId, pq, outcome.results.length, outcome.provider);
-          if (outcome.provider !== "none") {
-            stateData.searchProvider = outcome.provider;
-          }
-          if (outcome.isDegradedFallback) {
-            stateData.isDegradedSearch = true;
-            for (const w of outcome.warnings) {
-              if (!stateData.limitations.includes(w)) stateData.limitations.push(w);
-            }
-          }
-
-          // Deduplicate & store newly discovered results
-          const existingCanonical = new Set(
-            stateData.discoveredResults.map((r) => r.canonicalUrl || r.url)
-          );
-          const novelResults: ResearchSearchResult[] = [];
-          for (const r of outcome.results) {
-            const key = r.canonicalUrl || normalizeUrl(r.url) || r.url;
-            if (!key || existingCanonical.has(key)) continue;
-            existingCanonical.add(key);
-            novelResults.push(r);
-            emit("source_found", { id: r.id, title: r.title, url: r.url, domain: r.domain });
-          }
-
-          stateData.discoveredResults.push(...novelResults);
-          if (novelResults.length > 0) {
-            repository.saveSearchResults(researchId, novelResults);
-          }
-
-          emit("query_completed", {
-            queryId: pq.id,
-            query: pq.query,
-            found: outcome.results.length,
-            novel: novelResults.length,
-            provider: outcome.provider,
-          });
-        }
-
-        saveCheckpointNow("SEARCHING");
-
-        // 2. COLLECTING (Crawl4AI)
-        checkCancelled();
-        transitionTo("COLLECTING");
-        const alreadyAttempted = new Set(
-          stateData.crawledDocuments.map((d) => d.canonicalUrl || normalizeUrl(d.requestedUrl))
-        );
-        const remainingCrawlSlots = Math.max(
-          0,
-          budget.limits.maxSelectedCrawls -
-            stateData.crawledDocuments.filter((d) => d.status === "success").length
-        );
-        const targets = selectCrawlTargets({
-          discovered: stateData.discoveredResults,
-          alreadyCrawledUrls: alreadyAttempted,
-          intent,
-          maxTargets: Math.min(remainingCrawlSlots + 4, 12),
-        });
-
-        if (targets.length > 0 && remainingCrawlSlots > 0) {
+        // 1. SEARCHING (skip if resuming past search in the same round)
+        if (!resumingMidRound && pendingQueries.length > 0) {
+          transitionTo("SEARCHING");
           emitStep({
             id: "search",
             title: "Search & collect sources",
-            detail: `Round ${activeRound}: crawling ${targets.length} source(s) via Crawl4AI`,
+            detail: `Round ${activeRound}: running ${pendingQueries.length} search query(ies)`,
             status: "running",
           });
-          emitStatus(`Crawling ${targets.length} candidate webpage(s)...`);
+          emitStatus(`Searching sources (round ${activeRound}/${budget.limits.maxRounds})...`);
 
-          const batchResult = await crawlFn(targets, {
-            maxConcurrent: budget.limits.maxConcurrentCrawls,
-            maxAttempts: budget.limits.maxCrawlAttempts - budget.snapshot().crawlAttempts,
-            maxSuccess: remainingCrawlSlots,
-            signal,
-            beforeAttempt: () => budget.tryReserveCrawlAttempt(),
-            onCrawling: (src) =>
-              emit("source_crawling", { sourceId: src.id, url: src.url, domain: src.domain }),
-            onFetched: (doc) => {
-              budget.commitCrawl(true, doc.byteLength ?? 0);
-              repository.saveCrawledDocument(researchId, doc);
-              emit("source_fetched", {
-                sourceId: doc.sourceId,
-                documentId: doc.id,
-                url: doc.finalUrl,
-                title: doc.title,
-              });
-            },
-            onFailed: (doc) => {
-              budget.commitCrawl(false, 0);
-              repository.saveCrawledDocument(researchId, doc);
-              emit("source_failed", {
-                sourceId: doc.sourceId,
-                url: doc.requestedUrl,
-                status: doc.status,
-                warnings: doc.warnings,
-              });
-            },
-          });
+          for (const pq of pendingQueries) {
+            checkCancelled();
+            if (!budget.tryReserveSearch()) {
+              partialReason = partialReason ?? "Search query budget exhausted";
+              break;
+            }
+            emit("query_started", { queryId: pq.id, query: pq.query, round: activeRound });
 
-          stateData.crawledDocuments.push(...batchResult.documents);
-          if (batchResult.serviceUnavailable) {
-            const msg = "Crawl4AI service was unreachable; relying on any retrieved sources or degraded snippets.";
-            if (!stateData.limitations.includes(msg)) stateData.limitations.push(msg);
-            emit("warning", { message: msg });
+            let outcome;
+            try {
+              outcome = await searchFn(
+                {
+                  query: pq.query,
+                  mode,
+                  maxResults: 10,
+                  searchTerms: [pq.query],
+                  language: pq.language,
+                  freshness: pq.freshness,
+                  categories: pq.categories,
+                  questionId: pq.questionId,
+                  includeArxiv:
+                    intent.researchKind === "academic" || intent.researchKind === "scientific",
+                },
+                signal
+              );
+              budget.commitSearch(true);
+            } catch (err) {
+              budget.commitSearch(false);
+              if (err instanceof ResearchError && err.kind === "research_cancelled") throw err;
+              emit("warning", {
+                message: `Search query "${pq.query}" failed: ${err instanceof Error ? err.message : String(err)}`,
+              });
+              continue;
+            }
+
+            stateData.executedQueries.push(pq);
+            repository.saveSearchQuery(researchId, pq, outcome.results.length, outcome.provider);
+            if (outcome.provider !== "none") {
+              stateData.searchProvider = outcome.provider;
+            }
+            if (outcome.isDegradedFallback) {
+              stateData.isDegradedSearch = true;
+              for (const w of outcome.warnings) {
+                if (!stateData.limitations.includes(w)) stateData.limitations.push(w);
+              }
+            }
+
+            // Deduplicate & store newly discovered results
+            const existingCanonical = new Set(
+              stateData.discoveredResults.map((r) => r.canonicalUrl || r.url)
+            );
+            const novelResults: ResearchSearchResult[] = [];
+            for (const r of outcome.results) {
+              const key = r.canonicalUrl || normalizeUrl(r.url) || r.url;
+              if (!key || existingCanonical.has(key)) continue;
+              existingCanonical.add(key);
+              novelResults.push(r);
+              emit("source_found", { id: r.id, title: r.title, url: r.url, domain: r.domain });
+            }
+
+            stateData.discoveredResults.push(...novelResults);
+            if (novelResults.length > 0) {
+              repository.saveSearchResults(researchId, novelResults);
+            }
+
+            emit("query_completed", {
+              queryId: pq.id,
+              query: pq.query,
+              found: outcome.results.length,
+              novel: novelResults.length,
+              provider: outcome.provider,
+            });
           }
+
+          saveCheckpointNow("SEARCHING");
         }
 
-        saveCheckpointNow("COLLECTING");
+        // 2. COLLECTING (Crawl4AI)
+        checkCancelled();
+        if (
+          !resumingMidRound ||
+          currentState === "SEARCHING" ||
+          currentState === "COLLECTING"
+        ) {
+          transitionTo("COLLECTING");
+          const alreadyAttempted = new Set(
+            stateData.crawledDocuments.map((d) => d.canonicalUrl || normalizeUrl(d.requestedUrl))
+          );
+          const remainingCrawlSlots = Math.max(
+            0,
+            budget.limits.maxSelectedCrawls -
+              stateData.crawledDocuments.filter((d) => d.status === "success").length
+          );
+          const targets = selectCrawlTargets({
+            discovered: stateData.discoveredResults,
+            alreadyCrawledUrls: alreadyAttempted,
+            intent,
+            maxTargets: Math.min(remainingCrawlSlots + 4, 12),
+          });
+
+          if (targets.length > 0 && remainingCrawlSlots > 0) {
+            emitStep({
+              id: "search",
+              title: "Search & collect sources",
+              detail: `Round ${activeRound}: crawling ${targets.length} source(s) via Crawl4AI`,
+              status: "running",
+            });
+            emitStatus(`Crawling ${targets.length} candidate webpage(s)...`);
+
+            const batchResult = await crawlFn(targets, {
+              maxConcurrent: budget.limits.maxConcurrentCrawls,
+              maxAttempts: budget.limits.maxCrawlAttempts - budget.snapshot().crawlAttempts,
+              maxSuccess: remainingCrawlSlots,
+              signal,
+              beforeAttempt: () => budget.tryReserveCrawlAttempt(),
+              onCrawling: (src) =>
+                emit("source_crawling", { sourceId: src.id, url: src.url, domain: src.domain }),
+              onFetched: (doc) => {
+                budget.commitCrawl(true, doc.byteLength ?? 0);
+                repository.saveCrawledDocument(researchId, doc);
+                emit("source_fetched", {
+                  sourceId: doc.sourceId,
+                  documentId: doc.id,
+                  url: doc.finalUrl,
+                  title: doc.title,
+                });
+              },
+              onFailed: (doc) => {
+                budget.commitCrawl(false, 0);
+                repository.saveCrawledDocument(researchId, doc);
+                emit("source_failed", {
+                  sourceId: doc.sourceId,
+                  url: doc.requestedUrl,
+                  status: doc.status,
+                  warnings: doc.warnings,
+                });
+              },
+            });
+
+            stateData.crawledDocuments.push(...batchResult.documents);
+            if (batchResult.serviceUnavailable) {
+              const msg = "Crawl4AI service was unreachable; relying on any retrieved sources or degraded snippets.";
+              if (!stateData.limitations.includes(msg)) stateData.limitations.push(msg);
+              emit("warning", { message: msg });
+            }
+          }
+
+          saveCheckpointNow("COLLECTING");
+        }
 
         // 3. EXTRACTING
         checkCancelled();
-        transitionTo("EXTRACTING");
-        emitStep({
-          id: "analyze",
-          title: "Analyze & verify evidence",
-          detail: `Extracting quotes and claims from ${stateData.crawledDocuments.filter((d) => d.status === "success").length} crawled page(s)`,
-          status: "running",
-        });
-        emitStatus("Extracting verified quotes and claims...");
+        let newEvidenceInLastRound = 0;
+        if (
+          !resumingMidRound ||
+          currentState === "COLLECTING" ||
+          currentState === "EXTRACTING"
+        ) {
+          transitionTo("EXTRACTING");
+          emitStep({
+            id: "analyze",
+            title: "Analyze & verify evidence",
+            detail: `Extracting quotes and claims from ${stateData.crawledDocuments.filter((d) => d.status === "success").length} crawled page(s)`,
+            status: "running",
+          });
+          emitStatus("Extracting verified quotes and claims...");
 
-        const prevEvidenceCount = stateData.evidence.length;
-        const alreadyExtractedDocIds = new Set(stateData.evidence.map((e) => e.documentId));
-        const unextractedDocs = stateData.crawledDocuments.filter(
-          (d) => d.status === "success" && !alreadyExtractedDocIds.has(d.id)
-        );
-        const unextractedFiles =
-          activeRound === 1 ? files : [];
+          const prevEvidenceCount = stateData.evidence.length;
+          const alreadyExtractedDocIds = new Set(stateData.evidence.map((e) => e.documentId));
+          const unextractedDocs = stateData.crawledDocuments.filter(
+            (d) => d.status === "success" && !alreadyExtractedDocIds.has(d.id)
+          );
+          const unextractedFiles =
+            activeRound === 1 ? files : [];
 
-        const extracted = await extractEvidenceFromDocuments({
-          documents: unextractedDocs,
-          files: unextractedFiles,
-          degradedSearchResults:
-            stateData.crawledDocuments.filter((d) => d.status === "success").length === 0
-              ? stateData.discoveredResults
-              : undefined,
-          plan,
-          selectedModel,
-          intentType: intent.intentType,
-          apiKeys,
-          budget,
-          signal,
-        });
+          const extracted = await extractEvidenceFromDocuments({
+            documents: unextractedDocs,
+            files: unextractedFiles,
+            degradedSearchResults:
+              stateData.crawledDocuments.filter((d) => d.status === "success").length === 0
+                ? stateData.discoveredResults
+                : undefined,
+            plan,
+            selectedModel,
+            intentType: intent.intentType,
+            apiKeys,
+            budget,
+            signal,
+          });
 
-        // Include newly constructed file docs once
-        for (const fDoc of extracted.fileDocs) {
-          if (!stateData.crawledDocuments.some((d) => d.id === fDoc.id)) {
-            stateData.crawledDocuments.push(fDoc);
-            repository.saveCrawledDocument(researchId, fDoc);
+          // Include newly constructed file docs once
+          for (const fDoc of extracted.fileDocs) {
+            if (!stateData.crawledDocuments.some((d) => d.id === fDoc.id)) {
+              stateData.crawledDocuments.push(fDoc);
+              repository.saveCrawledDocument(researchId, fDoc);
+            }
           }
-        }
 
-        if (extracted.evidence.length > 0) {
-          stateData.evidence.push(...extracted.evidence);
-          repository.saveEvidenceList(researchId, extracted.evidence);
+          if (extracted.evidence.length > 0) {
+            stateData.evidence.push(...extracted.evidence);
+            repository.saveEvidenceList(researchId, extracted.evidence);
+          }
+          newEvidenceInLastRound = stateData.evidence.length - prevEvidenceCount;
+          emit("evidence_extracted", {
+            round: activeRound,
+            newEvidence: newEvidenceInLastRound,
+            totalEvidence: stateData.evidence.length,
+          });
+          saveCheckpointNow("EXTRACTING");
         }
-        const newEvidenceInLastRound = stateData.evidence.length - prevEvidenceCount;
-        emit("evidence_extracted", {
-          round: activeRound,
-          newEvidence: newEvidenceInLastRound,
-          totalEvidence: stateData.evidence.length,
-        });
-        saveCheckpointNow("EXTRACTING");
 
         // 4. VERIFYING
         checkCancelled();
-        transitionTo("VERIFYING");
-        emit("verification_started", { claimsBefore: stateData.claims.length });
-        emitStatus("Fact-checking claims and detecting contradictions...");
+        if (
+          !resumingMidRound ||
+          currentState === "EXTRACTING" ||
+          currentState === "VERIFYING"
+        ) {
+          transitionTo("VERIFYING");
+          emit("verification_started", { claimsBefore: stateData.claims.length });
+          emitStatus("Fact-checking claims and detecting contradictions...");
 
-        const builtClaims = buildClaimRegistry(stateData.evidence, stateData.crawledDocuments);
-        const allSourcesSnapshot = buildSourcesForPersistence(
-          stateData.discoveredResults,
-          stateData.crawledDocuments,
-          stateData.evidence,
-          files
-        );
-        const detVerified = runDeterministicVerification({
-          claims: builtClaims,
-          evidence: stateData.evidence,
-          documents: stateData.crawledDocuments,
-          sources: allSourcesSnapshot.sources,
-        });
+          const builtClaims = buildClaimRegistry(stateData.evidence, stateData.crawledDocuments);
+          const allSourcesSnapshot = buildSourcesForPersistence(
+            stateData.discoveredResults,
+            stateData.crawledDocuments,
+            stateData.evidence,
+            files
+          );
+          const detVerified = runDeterministicVerification({
+            claims: builtClaims,
+            evidence: stateData.evidence,
+            documents: stateData.crawledDocuments,
+            sources: allSourcesSnapshot.sources,
+          });
 
-        const semVerified = await runSemanticVerification({
-          claims: detVerified.claims,
-          evidence: stateData.evidence,
-          mode,
-          selectedModel,
-          intentType: intent.intentType,
-          apiKeys,
-          budget,
-          signal,
-        });
+          const semVerified = await runSemanticVerification({
+            claims: detVerified.claims,
+            evidence: stateData.evidence,
+            mode,
+            selectedModel,
+            intentType: intent.intentType,
+            apiKeys,
+            budget,
+            signal,
+          });
 
-        const contraResult = detectContradictions(semVerified.claims);
-        stateData.claims = contraResult.claims;
-        stateData.verifications = semVerified.results;
-        stateData.contradictions = contraResult.contradictions;
+          const contraResult = detectContradictions(semVerified.claims);
+          stateData.claims = contraResult.claims;
+          stateData.verifications = semVerified.results;
+          stateData.contradictions = contraResult.contradictions;
 
-        for (const c of stateData.contradictions) {
-          emit("contradiction_detected", c);
+          for (const c of stateData.contradictions) {
+            emit("contradiction_detected", c);
+          }
+
+          repository.saveClaims(researchId, stateData.claims);
+          repository.saveVerificationResults(researchId, stateData.verifications);
+          repository.saveContradictions(researchId, stateData.contradictions);
+
+          emit("verification_completed", {
+            claimsTotal: stateData.claims.length,
+            claimsSupported: stateData.claims.filter(
+              (c) => c.verificationStatus === "supported" || c.verificationStatus === "partially_supported"
+            ).length,
+            contradictions: stateData.contradictions.length,
+          });
+          saveCheckpointNow("VERIFYING");
         }
-
-        repository.saveClaims(researchId, stateData.claims);
-        repository.saveVerificationResults(researchId, stateData.verifications);
-        repository.saveContradictions(researchId, stateData.contradictions);
-
-        emit("verification_completed", {
-          claimsTotal: stateData.claims.length,
-          claimsSupported: stateData.claims.filter(
-            (c) => c.verificationStatus === "supported" || c.verificationStatus === "partially_supported"
-          ).length,
-          contradictions: stateData.contradictions.length,
-        });
-        saveCheckpointNow("VERIFYING");
 
         // 5. REFLECTING
         checkCancelled();

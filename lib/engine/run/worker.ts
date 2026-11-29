@@ -170,11 +170,18 @@ export function launchWorkerExecution(
       return result;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      const safeEmit = (type: "error" | "done", payload: unknown) => {
+        try {
+          hub.publish(repo, run.id, type, payload);
+        } catch {
+          hub.emitTransient(run.id, type, payload);
+        }
+      };
       if (err instanceof ResearchError && err.kind === "research_cancelled") {
-        hub.publish(repo, run.id, "done", { researchId: run.id, status: "CANCELLED" });
+        safeEmit("done", { researchId: run.id, status: "CANCELLED" });
       } else {
-        hub.publish(repo, run.id, "error", { message: msg });
-        hub.publish(repo, run.id, "done", { researchId: run.id, status: "FAILED" });
+        safeEmit("error", { message: msg });
+        safeEmit("done", { researchId: run.id, status: "FAILED" });
       }
       throw err;
     } finally {

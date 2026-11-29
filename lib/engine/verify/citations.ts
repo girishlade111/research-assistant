@@ -6,7 +6,7 @@ import type {
   ResearchClaim,
   ResearchSource,
 } from "../types";
-import { verifyQuoteInText } from "../extract/evidence";
+import { verifyQuoteInText, verifyQuoteOffsets } from "../extract/evidence";
 import { doClaimNumbersMatchQuote } from "./numerical";
 
 /**
@@ -48,8 +48,23 @@ export function runDeterministicVerification(params: {
         structuralFailures.push(`Source document ${ev.documentId} was not successfully retrieved`);
         continue;
       }
+      if (doc.sourceId !== ev.sourceId) {
+        structuralFailures.push(`Source mismatch: evidence ${evId} references ${ev.sourceId} but document belongs to ${doc.sourceId}`);
+        continue;
+      }
       if (doc.contentHash !== ev.sourceContentHash) {
         structuralFailures.push(`Content hash mismatch for evidence ${evId}`);
+        continue;
+      }
+      const primaryBody = doc.text || doc.markdown;
+      const offsetOk = verifyQuoteOffsets(
+        ev.exactQuote,
+        primaryBody,
+        ev.startOffset,
+        ev.endOffset
+      );
+      if (!offsetOk) {
+        structuralFailures.push(`Character offset mismatch for evidence ${evId}`);
         continue;
       }
       const quoteOk = verifyQuoteInText(ev.exactQuote, `${doc.markdown}\n${doc.text}`);
@@ -143,7 +158,7 @@ function hasTopicalSupportForSentence(params: {
   }
 
   const corpus = citedTexts.join(" ").toLowerCase();
-  if (!corpus.trim()) return true;
+  if (!corpus.trim()) return params.claims.length === 0 && (params.evidence?.length ?? 0) === 0;
   return sentTokens.some((tok) => corpus.includes(tok));
 }
 
