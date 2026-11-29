@@ -191,8 +191,8 @@ export function validateAndNormalizeReportCitations(params: {
       sectionId === "research-limitations" ||
       line.trim().startsWith(">");
 
-    // Split line into sentences while keeping markdown list prefix intact if single sentence
-    const sentences = line.split(/(?<=[.!?])\s+(?=[A-Z0-9\[])/);
+    // Split line into sentences, keeping trailing inline citations [1]/[S1] attached to their sentence
+    const sentences = line.split(/(?<=[.!?])\s+(?=[A-Z0-9]|\[(?!\s*(?:S)?\d+\]))/);
     const keptSentences: string[] = [];
 
     for (const sentence of sentences) {

@@ -78,8 +78,9 @@ export function buildDeterministicPartialReport(params: {
       const badge =
         c.verificationStatus === "supported"
           ? ""
-          : ` *(status: ${c.verificationStatus.replace(/_/g, " ")})*`;
-      lines.push(`- ${c.text}${cites ? " " + cites : ""}${badge}`);
+          : ` (status: ${c.verificationStatus.replace(/_/g, " ")})`;
+      const baseText = c.text.trim().replace(/[.!?]+$/, "");
+      lines.push(`- ${baseText}${badge}${cites ? " " + cites : ""}.`);
     }
     lines.push("");
   }
@@ -87,7 +88,12 @@ export function buildDeterministicPartialReport(params: {
   if (params.contradictions.length > 0) {
     lines.push("## Contradictory Findings", "");
     for (const contra of params.contradictions) {
-      lines.push(`- **${contra.kind}**: ${contra.subject} (${contra.reason})`);
+      const contraCites = contra.sourceIds
+        .map((sid) => sourceIndexById.get(sid))
+        .filter((n): n is number => n !== undefined)
+        .map((n) => `[S${n}]`)
+        .join("");
+      lines.push(`- **${contra.kind}**: ${contra.subject} (${contra.reason})${contraCites ? " " + contraCites : ""}.`);
     }
     lines.push("");
   }
