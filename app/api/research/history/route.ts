@@ -27,6 +27,8 @@ export async function GET(req: Request) {
     const search = url.searchParams.get("search")?.trim() || undefined;
     const bookmarkedOnly = url.searchParams.get("bookmarked") === "true";
     const includeArchived = url.searchParams.get("archived") === "true";
+    const workspaceId = url.searchParams.get("workspaceId")?.trim() || undefined;
+    const projectId = url.searchParams.get("projectId")?.trim() || undefined;
 
     let page: ReturnType<typeof repo.listRunsBySessionPage>;
     try {
@@ -37,6 +39,8 @@ export async function GET(req: Request) {
         search,
         bookmarkedOnly,
         includeArchived,
+        workspaceId,
+        projectId,
       });
     } catch (err) {
       if (err instanceof Error && err.message === "INVALID_HISTORY_CURSOR") {

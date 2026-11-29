@@ -50,6 +50,9 @@ import {
   type ResearchCheckpointData,
 } from "./run/checkpoints";
 import { normalizeUrl } from "./search/normalization";
+import { searchKnowledge } from "./knowledge/search";
+import type { AuthenticatedActor } from "../core/contracts";
+import type { RetrievalStrategy } from "../core/knowledge";
 
 const PERMITTED_TRANSITIONS: Record<ResearchState, ResearchState[]> = {
   QUEUED: ["VALIDATING", "PAUSED", "CANCELLING", "CANCELLED", "FAILED"],
@@ -92,6 +95,8 @@ export function isPermittedTransition(from: ResearchState, to: ResearchState): b
 export interface OrchestratorInput {
   researchId: string;
   sessionId: string;
+  workspaceId?: string;
+  projectId?: string;
   workerId?: string;
   query: string;
   workflowMode: WorkflowMode;
@@ -108,6 +113,9 @@ export interface OrchestratorInput {
   approvedPlan?: EditableResearchPlan;
   researchConfig?: ResearchRunConfig;
   parentResearchId?: string;
+  knowledgeBaseIds?: string[];
+  selectedDocumentIds?: string[];
+  retrievalStrategy?: RetrievalStrategy;
   onStatus?: (message: string) => void;
   onStep?: (step: AgentStepEvent) => void;
   onToken?: (text: string) => void;
@@ -361,6 +369,101 @@ export async function runDeepResearchOrchestrator(
       status: "done",
       durationMs: Date.now() - step1Start,
     });
+
+    // ── SEED AUTHORIZED KNOWLEDGE CORPUS (IF SELECTED OR CORPUS MODE) ──
+    if (
+      (input.knowledgeBaseIds && input.knowledgeBaseIds.length > 0) ||
+      (mode === "corpus" && (input.projectId || input.workspaceId))
+    ) {
+      try {
+        const kbActor: AuthenticatedActor = {
+          actorId: "orchestrator",
+          kind: "operator",
+          sessionId: input.sessionId,
+          ownerScope: input.sessionId,
+          authenticated: true,
+          isLocalDevMode: false,
+          permissions: ["conversations:read", "research:execute"],
+        };
+        const kbSearch = await searchKnowledge(kbActor, {
+          query,
+          kbIds: input.knowledgeBaseIds,
+          workspaceId: input.workspaceId,
+          projectId: input.projectId,
+          documentIds: input.selectedDocumentIds,
+          strategy: input.retrievalStrategy ?? "auto",
+          topK: 10,
+          researchId,
+          signal,
+        });
+
+        // Group chunks by unique documentId so multiple chunks from 1 doc share 1 independent source
+        const byDocId = new Map<
+          string,
+          {
+            title: string;
+            sourceUrl?: string;
+            kbId: string;
+            chunks: typeof kbSearch.hits;
+          }
+        >();
+        for (const h of kbSearch.hits) {
+          const entry = byDocId.get(h.chunk.documentId) ?? {
+            title: h.document.title,
+            sourceUrl: h.document.sourceUrl,
+            kbId: h.chunk.kbId,
+            chunks: [],
+          };
+          entry.chunks.push(h);
+          byDocId.set(h.chunk.documentId, entry);
+        }
+
+        const nowIso = new Date().toISOString();
+        for (const [docId, grp] of byDocId.entries()) {
+          const canonical = grp.sourceUrl || `knowledge://${grp.kbId}/${docId}`;
+          if (stateData.crawledDocuments.some((d) => d.canonicalUrl === canonical)) {
+            continue;
+          }
+          const bodyText = grp.chunks
+            .map((h) => {
+              const pageNote = h.chunk.pageNumber !== undefined ? `[Page ${h.chunk.pageNumber}] ` : "";
+              return `${pageNote}${h.chunk.originalText}`;
+            })
+            .join("\n\n");
+          const kbDoc: CrawledDocument = {
+            id: `kbdoc_${docId}`,
+            sourceId: `kbsrc_${docId}`,
+            requestedUrl: canonical,
+            finalUrl: canonical,
+            canonicalUrl: canonical,
+            title: `${grp.title} (Knowledge Base)`,
+            domain: "knowledge-base",
+            fetchedAt: nowIso,
+            markdown: bodyText,
+            text: bodyText,
+            headings: grp.chunks
+              .map((h) => h.chunk.sectionPath)
+              .filter((s): s is string => Boolean(s)),
+            discoveredLinks: [],
+            contentHash: crypto.createHash("sha256").update(bodyText, "utf8").digest("hex"),
+            status: "success",
+            warnings: [],
+          };
+          stateData.crawledDocuments.push(kbDoc);
+          repository.saveCrawledDocument(researchId, kbDoc);
+          emit("source_fetched", {
+            sourceId: kbDoc.sourceId,
+            documentId: kbDoc.id,
+            url: kbDoc.finalUrl,
+            title: kbDoc.title,
+          });
+        }
+      } catch (err) {
+        emit("warning", {
+          message: `Knowledge retrieval skipped: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    }
 
     // ── ITERATIVE SEARCH -> COLLECT -> EXTRACT -> VERIFY -> REFLECT ──
     const effectiveWebSearch = intent.requiresWebResearch && webSearchEnabled && env.enableWeb;
@@ -766,10 +869,11 @@ export async function runDeepResearchOrchestrator(
         durationMs: 0,
       });
 
-      if (files.length > 0) {
+      if (files.length > 0 || stateData.crawledDocuments.some((d) => d.status === "success")) {
         transitionTo("EXTRACTING");
+        const corpusDocs = stateData.crawledDocuments.filter((d) => d.status === "success");
         const extracted = await extractEvidenceFromDocuments({
-          documents: [],
+          documents: corpusDocs,
           files,
           plan,
           selectedModel,
@@ -778,9 +882,43 @@ export async function runDeepResearchOrchestrator(
           budget,
           signal,
         });
-        stateData.crawledDocuments.push(...extracted.fileDocs);
+        for (const fDoc of extracted.fileDocs) {
+          if (!stateData.crawledDocuments.some((d) => d.id === fDoc.id)) {
+            stateData.crawledDocuments.push(fDoc);
+            repository.saveCrawledDocument(researchId, fDoc);
+          }
+        }
         stateData.evidence.push(...extracted.evidence);
+        if (extracted.evidence.length > 0) {
+          repository.saveEvidenceList(researchId, extracted.evidence);
+        }
         stateData.claims = buildClaimRegistry(stateData.evidence, stateData.crawledDocuments);
+        if (stateData.claims.length > 0) {
+          transitionTo("VERIFYING");
+          const detVer = runDeterministicVerification({
+            claims: stateData.claims,
+            evidence: stateData.evidence,
+            documents: stateData.crawledDocuments,
+            sources: [],
+          });
+          const semVer = await runSemanticVerification({
+            claims: detVer.claims,
+            evidence: stateData.evidence,
+            mode,
+            selectedModel,
+            intentType: intent.intentType,
+            apiKeys,
+            budget,
+            signal,
+          });
+          const contraResult = detectContradictions(semVer.claims);
+          stateData.claims = contraResult.claims;
+          stateData.verifications = semVer.results;
+          stateData.contradictions = contraResult.contradictions;
+          repository.saveClaims(researchId, stateData.claims);
+          repository.saveVerificationResults(researchId, stateData.verifications);
+          repository.saveContradictions(researchId, stateData.contradictions);
+        }
       }
 
       const corpusLimitation = "Live internet search was not performed (Corpus mode or Web Search disabled).";
@@ -952,6 +1090,8 @@ export async function runDeepResearchOrchestrator(
       references: finalSourceBundle.sources,
       metadata: {
         researchId,
+        workspaceId: input.workspaceId,
+        projectId: input.projectId,
         status: finalState,
         partialReason,
         terminationReason,

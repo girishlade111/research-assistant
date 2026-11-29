@@ -37,6 +37,37 @@ function buildAnthropicBody(options: LLMRequestOptions, stream: boolean): Record
       continue;
     }
 
+    if (msg.role === "tool") {
+      messages.push({
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: msg.toolCallId || "call_1",
+            content: msg.content,
+          },
+        ],
+      });
+      continue;
+    }
+
+    if (msg.role === "assistant" && msg.toolCalls && msg.toolCalls.length > 0) {
+      const blocks: Array<Record<string, unknown>> = [];
+      if (msg.content.trim()) {
+        blocks.push({ type: "text", text: msg.content });
+      }
+      for (const tc of msg.toolCalls) {
+        blocks.push({
+          type: "tool_use",
+          id: tc.id,
+          name: tc.name,
+          input: tc.arguments ?? {},
+        });
+      }
+      messages.push({ role: "assistant", content: blocks });
+      continue;
+    }
+
     const role: "user" | "assistant" = msg.role === "assistant" ? "assistant" : "user";
     if (!msg.parts || msg.parts.length === 0) {
       messages.push({ role, content: msg.content });

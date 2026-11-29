@@ -528,6 +528,758 @@ export const SCHEMA_MIGRATIONS: SchemaMigration[] = [
       addRunCol("pause_requested", "INTEGER NOT NULL DEFAULT 0");
     },
   },
+  {
+    version: 6,
+    name: "phase4_projects_and_workspaces",
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS workspaces (
+          id TEXT PRIMARY KEY,
+          owner_scope TEXT NOT NULL,
+          owner_actor_id TEXT NOT NULL,
+          name TEXT NOT NULL,
+          description TEXT NOT NULL DEFAULT '',
+          workspace_type TEXT NOT NULL DEFAULT 'personal',
+          icon TEXT NOT NULL DEFAULT 'briefcase',
+          color TEXT NOT NULL DEFAULT '#3b82f6',
+          favorite INTEGER NOT NULL DEFAULT 0,
+          is_default INTEGER NOT NULL DEFAULT 0,
+          archived INTEGER NOT NULL DEFAULT 0,
+          archived_at TEXT,
+          preferences_json TEXT NOT NULL DEFAULT '{}',
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_workspaces_owner
+          ON workspaces(owner_scope, archived, is_default DESC, updated_at DESC);
+
+        CREATE TABLE IF NOT EXISTS projects (
+          id TEXT PRIMARY KEY,
+          workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+          owner_scope TEXT NOT NULL,
+          owner_actor_id TEXT NOT NULL,
+          name TEXT NOT NULL,
+          description TEXT NOT NULL DEFAULT '',
+          icon TEXT NOT NULL DEFAULT 'folder',
+          color TEXT NOT NULL DEFAULT '#3b82f6',
+          tags_json TEXT NOT NULL DEFAULT '[]',
+          template_id TEXT,
+          status TEXT NOT NULL DEFAULT 'active',
+          favorite INTEGER NOT NULL DEFAULT 0,
+          pinned INTEGER NOT NULL DEFAULT 0,
+          archived INTEGER NOT NULL DEFAULT 0,
+          archived_at TEXT,
+          settings_json TEXT NOT NULL DEFAULT '{}',
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          last_activity_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_projects_owner_ws
+          ON projects(owner_scope, workspace_id, archived, pinned DESC, last_activity_at DESC);
+
+        CREATE TABLE IF NOT EXISTS project_folders (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+          owner_scope TEXT NOT NULL,
+          parent_folder_id TEXT REFERENCES project_folders(id) ON DELETE CASCADE,
+          name TEXT NOT NULL,
+          sort_order INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_project_folders_parent
+          ON project_folders(project_id, parent_folder_id, sort_order ASC);
+
+        CREATE TABLE IF NOT EXISTS project_files (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+          owner_scope TEXT NOT NULL,
+          attachment_id TEXT NOT NULL REFERENCES conversation_attachments(id) ON DELETE CASCADE,
+          folder_id TEXT REFERENCES project_folders(id) ON DELETE SET NULL,
+          display_name TEXT NOT NULL,
+          tags_json TEXT NOT NULL DEFAULT '[]',
+          added_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_project_files_unique
+          ON project_files(project_id, attachment_id);
+
+        CREATE TABLE IF NOT EXISTS project_notes (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+          owner_scope TEXT NOT NULL,
+          folder_id TEXT REFERENCES project_folders(id) ON DELETE SET NULL,
+          title TEXT NOT NULL,
+          content_markdown TEXT NOT NULL DEFAULT '',
+          tags_json TEXT NOT NULL DEFAULT '[]',
+          pinned INTEGER NOT NULL DEFAULT 0,
+          favorite INTEGER NOT NULL DEFAULT 0,
+          linked_source_id TEXT,
+          linked_research_id TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_project_notes_proj
+          ON project_notes(project_id, pinned DESC, updated_at DESC);
+
+        CREATE TABLE IF NOT EXISTS project_sources (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+          owner_scope TEXT NOT NULL,
+          folder_id TEXT REFERENCES project_folders(id) ON DELETE SET NULL,
+          research_id TEXT REFERENCES research_runs(id) ON DELETE SET NULL,
+          conversation_id TEXT REFERENCES conversations(id) ON DELETE SET NULL,
+          url TEXT NOT NULL,
+          canonical_url TEXT NOT NULL,
+          title TEXT NOT NULL,
+          description TEXT NOT NULL DEFAULT '',
+          source_type TEXT NOT NULL DEFAULT 'manual',
+          domain TEXT NOT NULL DEFAULT '',
+          author TEXT,
+          published_at TEXT,
+          retrieval_status TEXT NOT NULL DEFAULT 'unverified_manual',
+          annotation TEXT,
+          tags_json TEXT NOT NULL DEFAULT '[]',
+          bookmarked INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_project_sources_unique
+          ON project_sources(project_id, canonical_url);
+
+        CREATE TABLE IF NOT EXISTS project_collections (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+          owner_scope TEXT NOT NULL,
+          name TEXT NOT NULL,
+          description TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_project_collections_proj
+          ON project_collections(project_id, updated_at DESC);
+
+        CREATE TABLE IF NOT EXISTS project_collection_items (
+          id TEXT PRIMARY KEY,
+          collection_id TEXT NOT NULL REFERENCES project_collections(id) ON DELETE CASCADE,
+          project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+          owner_scope TEXT NOT NULL,
+          item_type TEXT NOT NULL,
+          item_id TEXT NOT NULL,
+          title TEXT NOT NULL,
+          note TEXT,
+          sort_order INTEGER NOT NULL DEFAULT 0,
+          added_at TEXT NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_project_collection_items_unique
+          ON project_collection_items(collection_id, item_type, item_id);
+
+        CREATE TABLE IF NOT EXISTS project_activities (
+          id TEXT PRIMARY KEY,
+          owner_scope TEXT NOT NULL,
+          workspace_id TEXT NOT NULL,
+          project_id TEXT,
+          resource_type TEXT NOT NULL,
+          resource_id TEXT NOT NULL,
+          action_type TEXT NOT NULL,
+          summary TEXT NOT NULL,
+          safe_metadata_json TEXT,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_project_activities_scope
+          ON project_activities(owner_scope, workspace_id, project_id, created_at DESC);
+
+        CREATE TABLE IF NOT EXISTS project_templates (
+          id TEXT PRIMARY KEY,
+          owner_scope TEXT NOT NULL,
+          name TEXT NOT NULL,
+          description TEXT NOT NULL DEFAULT '',
+          icon TEXT NOT NULL DEFAULT 'folder',
+          color TEXT NOT NULL DEFAULT '#3b82f6',
+          tags_json TEXT NOT NULL DEFAULT '[]',
+          default_preset TEXT NOT NULL DEFAULT 'standard',
+          instructions_json TEXT NOT NULL DEFAULT '{}',
+          default_folders_json TEXT NOT NULL DEFAULT '[]',
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+      `);
+
+      const addColIfMissing = (table: string, col: string, def: string) => {
+        const cols = db
+          .prepare(`PRAGMA table_info(${table})`)
+          .all() as Array<{ name?: string }>;
+        if (!cols.some((c) => c.name === col)) {
+          db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+        }
+      };
+
+      addColIfMissing("conversations", "workspace_id", "TEXT REFERENCES workspaces(id) ON DELETE SET NULL");
+      addColIfMissing("conversations", "project_id", "TEXT REFERENCES projects(id) ON DELETE SET NULL");
+      db.exec(
+        "CREATE INDEX IF NOT EXISTS idx_conversations_scope ON conversations(owner_scope, workspace_id, project_id)"
+      );
+
+      addColIfMissing("research_runs", "workspace_id", "TEXT");
+      addColIfMissing("research_runs", "project_id", "TEXT");
+      db.exec(
+        "CREATE INDEX IF NOT EXISTS idx_research_runs_scope ON research_runs(session_id, workspace_id, project_id, created_at DESC)"
+      );
+
+      addColIfMissing("research_plan_drafts", "workspace_id", "TEXT");
+      addColIfMissing("research_plan_drafts", "project_id", "TEXT");
+      db.exec(
+        "CREATE INDEX IF NOT EXISTS idx_plan_drafts_project ON research_plan_drafts(owner_scope, project_id, updated_at DESC)"
+      );
+    },
+  },
+  {
+    version: 7,
+    name: "phase5_knowledge_and_memory",
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS knowledge_bases (
+          id TEXT PRIMARY KEY,
+          owner_scope TEXT NOT NULL,
+          owner_actor_id TEXT NOT NULL,
+          scope TEXT NOT NULL,
+          workspace_id TEXT REFERENCES workspaces(id) ON DELETE SET NULL,
+          project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+          name TEXT NOT NULL,
+          description TEXT NOT NULL DEFAULT '',
+          icon TEXT NOT NULL DEFAULT 'database',
+          color TEXT NOT NULL DEFAULT '#6366f1',
+          tags_json TEXT NOT NULL DEFAULT '[]',
+          favorite INTEGER NOT NULL DEFAULT 0,
+          archived INTEGER NOT NULL DEFAULT 0,
+          archived_at TEXT,
+          embedding_config_json TEXT NOT NULL DEFAULT '{}',
+          retrieval_config_json TEXT NOT NULL DEFAULT '{}',
+          ingestion_config_json TEXT NOT NULL DEFAULT '{}',
+          status TEXT NOT NULL DEFAULT 'active',
+          last_indexed_at TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_kb_scope
+          ON knowledge_bases(owner_scope, scope, workspace_id, project_id, archived, updated_at DESC);
+
+        CREATE TABLE IF NOT EXISTS knowledge_documents (
+          id TEXT PRIMARY KEY,
+          kb_id TEXT NOT NULL REFERENCES knowledge_bases(id) ON DELETE CASCADE,
+          owner_scope TEXT NOT NULL,
+          source_type TEXT NOT NULL,
+          resource_ref_id TEXT,
+          attachment_id TEXT,
+          project_id TEXT,
+          research_id TEXT,
+          title TEXT NOT NULL,
+          file_name TEXT,
+          mime_type TEXT NOT NULL DEFAULT 'text/plain',
+          size_bytes INTEGER NOT NULL DEFAULT 0,
+          content_hash TEXT NOT NULL,
+          active_revision INTEGER NOT NULL DEFAULT 1,
+          source_url TEXT,
+          language TEXT,
+          page_count INTEGER,
+          extraction_status TEXT NOT NULL DEFAULT 'PENDING',
+          keyword_status TEXT NOT NULL DEFAULT 'PENDING',
+          embedding_status TEXT NOT NULL DEFAULT 'NOT_CONFIGURED',
+          embedding_fingerprint TEXT,
+          chunk_count INTEGER NOT NULL DEFAULT 0,
+          vector_count INTEGER NOT NULL DEFAULT 0,
+          truncated INTEGER NOT NULL DEFAULT 0,
+          error_message TEXT,
+          metadata_json TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_kdoc_kb
+          ON knowledge_documents(kb_id, owner_scope, extraction_status, updated_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_kdoc_hash
+          ON knowledge_documents(kb_id, content_hash);
+
+        CREATE TABLE IF NOT EXISTS knowledge_document_versions (
+          id TEXT PRIMARY KEY,
+          document_id TEXT NOT NULL REFERENCES knowledge_documents(id) ON DELETE CASCADE,
+          kb_id TEXT NOT NULL REFERENCES knowledge_bases(id) ON DELETE CASCADE,
+          owner_scope TEXT NOT NULL,
+          revision INTEGER NOT NULL,
+          content_hash TEXT NOT NULL,
+          canonical_text TEXT NOT NULL,
+          chunk_count INTEGER NOT NULL DEFAULT 0,
+          page_count INTEGER,
+          truncated INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_kdoc_ver_unique
+          ON knowledge_document_versions(document_id, revision);
+
+        CREATE TABLE IF NOT EXISTS knowledge_chunks (
+          id TEXT PRIMARY KEY,
+          kb_id TEXT NOT NULL REFERENCES knowledge_bases(id) ON DELETE CASCADE,
+          document_id TEXT NOT NULL REFERENCES knowledge_documents(id) ON DELETE CASCADE,
+          owner_scope TEXT NOT NULL,
+          revision INTEGER NOT NULL,
+          chunk_index INTEGER NOT NULL,
+          original_text TEXT NOT NULL,
+          normalized_text TEXT NOT NULL,
+          content_hash TEXT NOT NULL,
+          offset_start INTEGER NOT NULL,
+          offset_end INTEGER NOT NULL,
+          page_number INTEGER,
+          section_path TEXT,
+          source_title TEXT NOT NULL,
+          source_url TEXT,
+          estimated_tokens INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_kchunk_doc_rev
+          ON knowledge_chunks(document_id, revision, chunk_index ASC);
+        CREATE INDEX IF NOT EXISTS idx_kchunk_kb
+          ON knowledge_chunks(kb_id, owner_scope, revision);
+
+        CREATE TABLE IF NOT EXISTS knowledge_embeddings (
+          chunk_id TEXT NOT NULL REFERENCES knowledge_chunks(id) ON DELETE CASCADE,
+          kb_id TEXT NOT NULL REFERENCES knowledge_bases(id) ON DELETE CASCADE,
+          document_id TEXT NOT NULL REFERENCES knowledge_documents(id) ON DELETE CASCADE,
+          owner_scope TEXT NOT NULL,
+          revision INTEGER NOT NULL,
+          chunk_hash TEXT NOT NULL,
+          provider_id TEXT NOT NULL,
+          model_id TEXT NOT NULL,
+          fingerprint TEXT NOT NULL,
+          dimensions INTEGER NOT NULL,
+          vector_blob BLOB NOT NULL,
+          norm REAL NOT NULL,
+          created_at TEXT NOT NULL,
+          PRIMARY KEY (chunk_id, fingerprint)
+        );
+        CREATE INDEX IF NOT EXISTS idx_kemb_kb_fp
+          ON knowledge_embeddings(owner_scope, kb_id, fingerprint, document_id);
+
+        CREATE TABLE IF NOT EXISTS knowledge_index_jobs (
+          id TEXT PRIMARY KEY,
+          kb_id TEXT NOT NULL REFERENCES knowledge_bases(id) ON DELETE CASCADE,
+          document_id TEXT,
+          owner_scope TEXT NOT NULL,
+          job_type TEXT NOT NULL,
+          status TEXT NOT NULL,
+          progress INTEGER NOT NULL DEFAULT 0,
+          total_items INTEGER NOT NULL DEFAULT 1,
+          processed_items INTEGER NOT NULL DEFAULT 0,
+          error_message TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          completed_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_kjob_kb
+          ON knowledge_index_jobs(kb_id, owner_scope, created_at DESC);
+
+        CREATE TABLE IF NOT EXISTS knowledge_retrieval_events (
+          id TEXT PRIMARY KEY,
+          owner_scope TEXT NOT NULL,
+          conversation_id TEXT,
+          research_id TEXT,
+          kb_ids_json TEXT NOT NULL,
+          requested_strategy TEXT NOT NULL,
+          actual_strategy TEXT NOT NULL,
+          query_preview TEXT NOT NULL,
+          retrieved_count INTEGER NOT NULL,
+          selected_count INTEGER NOT NULL,
+          duration_ms INTEGER NOT NULL,
+          citations_json TEXT NOT NULL DEFAULT '[]',
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_kret_owner
+          ON knowledge_retrieval_events(owner_scope, created_at DESC);
+
+        CREATE TABLE IF NOT EXISTS knowledge_activities (
+          id TEXT PRIMARY KEY,
+          owner_scope TEXT NOT NULL,
+          kb_id TEXT NOT NULL,
+          document_id TEXT,
+          action_type TEXT NOT NULL,
+          summary TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_kact_kb
+          ON knowledge_activities(kb_id, owner_scope, created_at DESC);
+
+        CREATE TABLE IF NOT EXISTS memory_preferences (
+          owner_scope TEXT PRIMARY KEY,
+          memory_enabled INTEGER NOT NULL DEFAULT 1,
+          project_memory_enabled INTEGER NOT NULL DEFAULT 1,
+          auto_suggest_enabled INTEGER NOT NULL DEFAULT 0,
+          default_retention_days INTEGER,
+          preferred_embedding_provider TEXT,
+          preferred_embedding_model TEXT,
+          updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS memory_records (
+          id TEXT PRIMARY KEY,
+          owner_scope TEXT NOT NULL,
+          owner_actor_id TEXT NOT NULL,
+          scope TEXT NOT NULL,
+          workspace_id TEXT REFERENCES workspaces(id) ON DELETE CASCADE,
+          project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+          conversation_id TEXT,
+          category TEXT NOT NULL,
+          content TEXT NOT NULL,
+          content_hash TEXT NOT NULL,
+          origin TEXT NOT NULL DEFAULT 'USER_CREATED',
+          confidence REAL NOT NULL DEFAULT 1.0,
+          review_state TEXT NOT NULL DEFAULT 'confirmed',
+          status TEXT NOT NULL DEFAULT 'active',
+          pinned INTEGER NOT NULL DEFAULT 0,
+          source_ref_json TEXT,
+          conflict_group_id TEXT,
+          supersedes_id TEXT,
+          expires_at TEXT,
+          last_used_at TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_mem_scope
+          ON memory_records(owner_scope, scope, workspace_id, project_id, status, pinned DESC, updated_at DESC);
+
+        CREATE TABLE IF NOT EXISTS memory_embeddings (
+          memory_id TEXT NOT NULL REFERENCES memory_records(id) ON DELETE CASCADE,
+          owner_scope TEXT NOT NULL,
+          provider_id TEXT NOT NULL,
+          model_id TEXT NOT NULL,
+          fingerprint TEXT NOT NULL,
+          dimensions INTEGER NOT NULL,
+          vector_blob BLOB NOT NULL,
+          norm REAL NOT NULL,
+          created_at TEXT NOT NULL,
+          PRIMARY KEY (memory_id, fingerprint)
+        );
+
+        CREATE TABLE IF NOT EXISTS conversation_summaries (
+          id TEXT PRIMARY KEY,
+          owner_scope TEXT NOT NULL,
+          conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+          branch_id TEXT NOT NULL DEFAULT 'main',
+          revision INTEGER NOT NULL DEFAULT 1,
+          message_start_seq INTEGER NOT NULL DEFAULT 1,
+          message_end_seq INTEGER NOT NULL DEFAULT 0,
+          message_count INTEGER NOT NULL DEFAULT 0,
+          summary_markdown TEXT NOT NULL,
+          model_used TEXT,
+          stale INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_conv_summary_branch
+          ON conversation_summaries(conversation_id, branch_id);
+      `);
+
+      try {
+        db.exec(`
+          CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_chunks_fts USING fts5(
+            chunk_id UNINDEXED,
+            kb_id UNINDEXED,
+            document_id UNINDEXED,
+            owner_scope UNINDEXED,
+            revision UNINDEXED,
+            title,
+            section_path,
+            content,
+            tokenize = 'porter unicode61'
+          );
+        `);
+      } catch {
+        // Fallback: SQLite build without FTS5; runtime uses bounded token BM25-like scoring
+      }
+    },
+  },
+  {
+    version: 8,
+    name: "phase6_agents_and_skills",
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS agents (
+          id TEXT PRIMARY KEY,
+          owner_scope TEXT NOT NULL,
+          owner_actor_id TEXT NOT NULL,
+          scope TEXT NOT NULL DEFAULT 'PERSONAL',
+          agent_type TEXT NOT NULL DEFAULT 'CUSTOM',
+          workspace_id TEXT REFERENCES workspaces(id) ON DELETE CASCADE,
+          project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+          name TEXT NOT NULL,
+          slug TEXT NOT NULL,
+          description TEXT NOT NULL,
+          icon TEXT NOT NULL DEFAULT 'bot',
+          color TEXT NOT NULL DEFAULT '#3b82f6',
+          category TEXT NOT NULL DEFAULT 'general',
+          tags_json TEXT NOT NULL DEFAULT '[]',
+          config_json TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'ACTIVE',
+          version INTEGER NOT NULL DEFAULT 1,
+          active_version INTEGER NOT NULL DEFAULT 1,
+          favorite INTEGER NOT NULL DEFAULT 0,
+          pinned INTEGER NOT NULL DEFAULT 0,
+          cloned_from_agent_id TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_agents_owner_scope
+          ON agents(owner_scope, agent_type, scope, status, pinned DESC, favorite DESC, updated_at DESC);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_agents_owner_slug
+          ON agents(owner_scope, slug);
+
+        CREATE TABLE IF NOT EXISTS agent_versions (
+          id TEXT PRIMARY KEY,
+          agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+          owner_scope TEXT NOT NULL,
+          version_number INTEGER NOT NULL,
+          change_note TEXT NOT NULL DEFAULT '',
+          snapshot_json TEXT NOT NULL,
+          created_by_actor_id TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_versions_unique
+          ON agent_versions(agent_id, version_number);
+
+        CREATE TABLE IF NOT EXISTS skills (
+          id TEXT PRIMARY KEY,
+          owner_scope TEXT NOT NULL,
+          owner_actor_id TEXT NOT NULL,
+          scope TEXT NOT NULL DEFAULT 'PERSONAL',
+          skill_type TEXT NOT NULL DEFAULT 'CUSTOM',
+          workspace_id TEXT REFERENCES workspaces(id) ON DELETE CASCADE,
+          project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+          name TEXT NOT NULL,
+          slug TEXT NOT NULL,
+          description TEXT NOT NULL,
+          category TEXT NOT NULL DEFAULT 'general',
+          tags_json TEXT NOT NULL DEFAULT '[]',
+          config_json TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'ACTIVE',
+          version INTEGER NOT NULL DEFAULT 1,
+          active_version INTEGER NOT NULL DEFAULT 1,
+          favorite INTEGER NOT NULL DEFAULT 0,
+          last_used_at TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_skills_owner_scope
+          ON skills(owner_scope, skill_type, scope, status, favorite DESC, updated_at DESC);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_skills_owner_slug
+          ON skills(owner_scope, slug);
+
+        CREATE TABLE IF NOT EXISTS skill_versions (
+          id TEXT PRIMARY KEY,
+          skill_id TEXT NOT NULL REFERENCES skills(id) ON DELETE CASCADE,
+          owner_scope TEXT NOT NULL,
+          version_number INTEGER NOT NULL,
+          change_note TEXT NOT NULL DEFAULT '',
+          snapshot_json TEXT NOT NULL,
+          created_by_actor_id TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_skill_versions_unique
+          ON skill_versions(skill_id, version_number);
+
+        CREATE TABLE IF NOT EXISTS skill_resources (
+          id TEXT PRIMARY KEY,
+          skill_id TEXT NOT NULL REFERENCES skills(id) ON DELETE CASCADE,
+          owner_scope TEXT NOT NULL,
+          version_number INTEGER NOT NULL,
+          relative_path TEXT NOT NULL,
+          resource_kind TEXT NOT NULL DEFAULT 'reference',
+          mime_type TEXT NOT NULL DEFAULT 'text/plain',
+          size_bytes INTEGER NOT NULL,
+          sha256 TEXT NOT NULL,
+          content_text TEXT NOT NULL,
+          executable INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_skill_resources_path
+          ON skill_resources(skill_id, version_number, relative_path);
+
+        CREATE TABLE IF NOT EXISTS workflows (
+          id TEXT PRIMARY KEY,
+          owner_scope TEXT NOT NULL,
+          owner_actor_id TEXT NOT NULL,
+          scope TEXT NOT NULL DEFAULT 'PERSONAL',
+          workflow_type TEXT NOT NULL DEFAULT 'CUSTOM',
+          workspace_id TEXT REFERENCES workspaces(id) ON DELETE CASCADE,
+          project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+          name TEXT NOT NULL,
+          slug TEXT NOT NULL,
+          description TEXT NOT NULL,
+          category TEXT NOT NULL DEFAULT 'general',
+          definition_json TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'ACTIVE',
+          version INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_workflows_owner_scope
+          ON workflows(owner_scope, scope, status, updated_at DESC);
+
+        CREATE TABLE IF NOT EXISTS workflow_versions (
+          id TEXT PRIMARY KEY,
+          workflow_id TEXT NOT NULL REFERENCES workflows(id) ON DELETE CASCADE,
+          owner_scope TEXT NOT NULL,
+          version_number INTEGER NOT NULL,
+          change_note TEXT NOT NULL DEFAULT '',
+          snapshot_json TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_workflow_versions_unique
+          ON workflow_versions(workflow_id, version_number);
+
+        CREATE TABLE IF NOT EXISTS executions (
+          id TEXT PRIMARY KEY,
+          execution_type TEXT NOT NULL,
+          owner_scope TEXT NOT NULL,
+          owner_actor_id TEXT NOT NULL,
+          workspace_id TEXT REFERENCES workspaces(id) ON DELETE SET NULL,
+          project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+          conversation_id TEXT REFERENCES conversations(id) ON DELETE SET NULL,
+          agent_id TEXT,
+          agent_version INTEGER,
+          skill_id TEXT,
+          skill_version INTEGER,
+          workflow_id TEXT,
+          workflow_version INTEGER,
+          parent_execution_id TEXT REFERENCES executions(id) ON DELETE CASCADE,
+          root_execution_id TEXT,
+          delegation_depth INTEGER NOT NULL DEFAULT 0,
+          status TEXT NOT NULL,
+          resumable INTEGER NOT NULL DEFAULT 1,
+          input_prompt TEXT NOT NULL,
+          input_metadata_json TEXT NOT NULL DEFAULT '{}',
+          snapshot_json TEXT NOT NULL DEFAULT '{}',
+          active_step TEXT,
+          completed_steps INTEGER NOT NULL DEFAULT 0,
+          output_text TEXT,
+          output_structured_json TEXT,
+          citations_json TEXT,
+          error_code TEXT,
+          error_message TEXT,
+          usage_json TEXT NOT NULL DEFAULT '{}',
+          model_used TEXT,
+          provider_used TEXT,
+          cancel_requested INTEGER NOT NULL DEFAULT 0,
+          pause_requested INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          completed_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_executions_owner
+          ON executions(owner_scope, execution_type, status, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_executions_parent
+          ON executions(parent_execution_id, root_execution_id);
+
+        CREATE TABLE IF NOT EXISTS execution_steps (
+          id TEXT PRIMARY KEY,
+          execution_id TEXT NOT NULL REFERENCES executions(id) ON DELETE CASCADE,
+          owner_scope TEXT NOT NULL,
+          step_index INTEGER NOT NULL,
+          node_id TEXT,
+          step_type TEXT NOT NULL,
+          title TEXT NOT NULL,
+          status TEXT NOT NULL,
+          input_summary TEXT,
+          output_summary TEXT,
+          error_message TEXT,
+          started_at TEXT NOT NULL,
+          completed_at TEXT,
+          duration_ms INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS idx_execution_steps_exec
+          ON execution_steps(execution_id, step_index ASC);
+
+        CREATE TABLE IF NOT EXISTS execution_events (
+          id TEXT PRIMARY KEY,
+          execution_id TEXT NOT NULL REFERENCES executions(id) ON DELETE CASCADE,
+          owner_scope TEXT NOT NULL,
+          seq INTEGER NOT NULL,
+          event_type TEXT NOT NULL,
+          summary TEXT NOT NULL,
+          payload_json TEXT NOT NULL DEFAULT '{}',
+          created_at TEXT NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_execution_events_seq
+          ON execution_events(execution_id, seq);
+
+        CREATE TABLE IF NOT EXISTS tool_invocations (
+          id TEXT PRIMARY KEY,
+          execution_id TEXT NOT NULL REFERENCES executions(id) ON DELETE CASCADE,
+          owner_scope TEXT NOT NULL,
+          owner_actor_id TEXT NOT NULL,
+          tool_id TEXT NOT NULL,
+          risk_class TEXT NOT NULL,
+          arguments_json TEXT NOT NULL,
+          args_hash TEXT NOT NULL,
+          idempotency_key TEXT,
+          status TEXT NOT NULL,
+          result_summary TEXT,
+          result_json TEXT,
+          error_message TEXT,
+          duration_ms INTEGER,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          completed_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_tool_invocations_exec
+          ON tool_invocations(execution_id, created_at DESC);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_tool_invocations_idemp
+          ON tool_invocations(owner_scope, idempotency_key)
+          WHERE idempotency_key IS NOT NULL;
+
+        CREATE TABLE IF NOT EXISTS tool_approvals (
+          id TEXT PRIMARY KEY,
+          invocation_id TEXT NOT NULL REFERENCES tool_invocations(id) ON DELETE CASCADE,
+          execution_id TEXT NOT NULL REFERENCES executions(id) ON DELETE CASCADE,
+          owner_scope TEXT NOT NULL,
+          owner_actor_id TEXT NOT NULL,
+          tool_id TEXT NOT NULL,
+          requested_action TEXT NOT NULL,
+          affected_resource TEXT,
+          arguments_json TEXT NOT NULL,
+          args_hash TEXT NOT NULL,
+          expected_side_effect TEXT NOT NULL,
+          destination TEXT,
+          risk_class TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'PENDING',
+          decision_reason TEXT,
+          expires_at TEXT NOT NULL,
+          decided_at TEXT,
+          consumed_at TEXT,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_tool_approvals_pending
+          ON tool_approvals(owner_scope, execution_id, status, created_at DESC);
+
+        CREATE TABLE IF NOT EXISTS agent_example_tasks (
+          id TEXT PRIMARY KEY,
+          agent_id TEXT NOT NULL,
+          owner_scope TEXT NOT NULL,
+          title TEXT NOT NULL,
+          prompt TEXT NOT NULL,
+          skill_id TEXT,
+          inputs_json TEXT NOT NULL DEFAULT '{}',
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_agent_example_tasks
+          ON agent_example_tasks(owner_scope, agent_id, created_at DESC);
+      `);
+
+      const memCols = db
+        .prepare("PRAGMA table_info(memory_records)")
+        .all() as Array<{ name?: string }>;
+      if (!memCols.some((c) => c.name === "agent_id")) {
+        db.exec("ALTER TABLE memory_records ADD COLUMN agent_id TEXT");
+        db.exec("CREATE INDEX IF NOT EXISTS idx_mem_agent_scope ON memory_records(owner_scope, agent_id, status)");
+      }
+    },
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION =

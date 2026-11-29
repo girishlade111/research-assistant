@@ -1,5 +1,6 @@
 import type {
   GenerationPreferences,
+  ProjectAgentPolicyContract,
   ResearchPreferences,
   SearchMode,
   WorkflowMode,
@@ -105,11 +106,30 @@ export interface ProjectContextPreferences {
   selectedResearchIds: string[];
 }
 
+export interface ProjectKnowledgePreferences {
+  defaultKnowledgeBaseIds?: string[];
+  defaultRetrievalStrategy?: "keyword" | "semantic" | "hybrid" | "auto";
+  embeddingProvider?: string;
+  embeddingModel?: string;
+  autoIndexProjectNotes?: boolean;
+}
+
 export interface ProjectSettings {
   instructions: ProjectInstructionsConfig;
   ai: ProjectAiPreferences;
   research: ProjectResearchPreferences;
   context: ProjectContextPreferences;
+  knowledge?: ProjectKnowledgePreferences;
+  agents?: ProjectAgentPolicyContract;
+}
+
+export interface ProjectSettingsPatch {
+  instructions?: Partial<ProjectInstructionsConfig>;
+  ai?: Partial<ProjectAiPreferences>;
+  research?: Partial<ProjectResearchPreferences>;
+  context?: Partial<ProjectContextPreferences>;
+  knowledge?: Partial<ProjectKnowledgePreferences>;
+  agents?: ProjectAgentPolicyContract;
 }
 
 export interface ProjectRecord {

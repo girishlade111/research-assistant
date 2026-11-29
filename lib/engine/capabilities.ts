@@ -61,11 +61,27 @@ export async function evaluatePlatformCapabilities(): Promise<{
     isEgressProxyReachable(env.egressProxyUrl),
   ]);
 
+  const embeddingCapableIds = new Set<string>([
+    "openai",
+    "gemini",
+    "nvidia",
+    "mistral",
+    "huggingface",
+    "together",
+    "ollama",
+    "lmstudio",
+    "custom_openai",
+  ]);
+  const embeddingProviderConfigured = SUPPORTED_PROVIDER_IDS.some(
+    (id) => embeddingCapableIds.has(id) && Boolean(envKeysMap[id])
+  );
+
   const registry = buildCapabilityRegistry({
     databaseReady: dbHealth.healthy,
     recoveryOk: recovery.ok,
     anyProviderConfigured: providers.anyConfigured,
     byokEncryptionConfigured: isCredentialEncryptionConfigured(),
+    embeddingProviderConfigured,
     searxngReady: searxng.healthy,
     crawl4aiReady: crawl4ai.healthy,
     egressProxyReady,

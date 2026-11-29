@@ -13,11 +13,25 @@ import { PromptLibraryDialog } from "@/components/prompts/prompt-library-dialog"
 import { ResearchPresetBar } from "@/components/research/research-preset-bar";
 import { ResearchPlanEditor } from "@/components/research/research-plan-editor";
 import { ResearchWorkspaceDrawer } from "@/components/research/research-workspace-drawer";
+import { WorkspaceProjectSidebar } from "@/components/projects/workspace-project-sidebar";
+import {
+  CreateProjectDialog,
+  WorkspaceManagerDialog,
+  ImportProjectDialog,
+} from "@/components/projects/project-dialogs";
+import { ProjectContextBar } from "@/components/projects/project-context-bar";
+import { ProjectDashboardDrawer } from "@/components/projects/project-dashboard-drawer";
+import { KnowledgeDrawer } from "@/components/knowledge/knowledge-drawer";
+import { KnowledgeContextBar } from "@/components/knowledge/knowledge-context-bar";
+import { MemoryManagerDialog } from "@/components/memory/memory-manager-dialog";
 import { useMobile } from "@/hooks/use-mobile";
 import { useAppSettings } from "@/hooks/use-app-settings";
 import { useAiPlatform } from "@/hooks/use-ai-platform";
 import { useChatSession } from "@/hooks/use-chat-session";
 import { useResearchWorkspace } from "@/hooks/use-research-workspace";
+import { useProjects } from "@/hooks/use-projects";
+import { useKnowledgeBases } from "@/hooks/use-knowledge";
+import { useMemory } from "@/hooks/use-memory";
 import type { ParsedFile } from "@/lib/engine/file-parser";
 import type { WorkflowMode } from "@/lib/engine/types";
 
@@ -63,12 +77,44 @@ export default function HomePage() {
     settings,
     onAuthRequired: () => setAuthRequired(true),
   });
+  const proj = useProjects({
+    onAuthRequired: () => setAuthRequired(true),
+  });
+  const knowledge = useKnowledgeBases({
+    projectId: proj.activeProjectId,
+    workspaceId: proj.activeWorkspaceId,
+    onAuthRequired: () => setAuthRequired(true),
+  });
+  const memory = useMemory({
+    projectId: proj.activeProjectId,
+    workspaceId: proj.activeWorkspaceId,
+    conversationId: chat.activeConversationId,
+    onAuthRequired: () => setAuthRequired(true),
+  });
   const [pendingPlanFiles, setPendingPlanFiles] = useState<ParsedFile[]>([]);
 
   const [sidebarOverride, setSidebarOverride] = useState<boolean | null>(null);
   const sidebarOpen = sidebarOverride ?? !isMobile;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [promptsOpen, setPromptsOpen] = useState(false);
+  const [createProjectOpen, setCreateProjectOpen] = useState(false);
+  const [wsManagerOpen, setWsManagerOpen] = useState(false);
+  const [importProjectOpen, setImportProjectOpen] = useState(false);
+  const [projectDashboardOpen, setProjectDashboardOpen] = useState(false);
+  const [knowledgeOpen, setKnowledgeOpen] = useState(false);
+  const [memoryOpen, setMemoryOpen] = useState(false);
+
+  const prevActiveProjectRef = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (prevActiveProjectRef.current === undefined) {
+      prevActiveProjectRef.current = proj.activeProjectId;
+      return;
+    }
+    if (prevActiveProjectRef.current !== proj.activeProjectId) {
+      prevActiveProjectRef.current = proj.activeProjectId;
+      void chat.refreshConversations({ projectId: proj.activeProjectId });
+    }
+  }, [proj.activeProjectId, chat]);
 
   const scrollAnchorRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -100,12 +146,61 @@ export default function HomePage() {
   );
   const showHero = chat.messages.length === 0 && !isAnyLoading;
 
+  const projectScopeOptions = {
+    ...(proj.activeProjectId
+      ? {
+          workspaceId: proj.activeWorkspaceId ?? undefined,
+          projectId: proj.activeProjectId,
+          selectedAttachmentIds: proj.selection.selectedAttachmentIds,
+          selectedNoteIds: proj.selection.selectedNoteIds,
+          selectedSourceIds: proj.selection.selectedSourceIds,
+          selectedResearchIds: proj.selection.selectedResearchIds,
+        }
+      : {}),
+    ...(knowledge.contextSelection.selectedKbIds.length > 0
+      ? {
+          knowledgeBaseIds: knowledge.contextSelection.selectedKbIds,
+          selectedDocumentIds: knowledge.contextSelection.selectedDocumentIds,
+          retrievalStrategy: knowledge.contextSelection.retrievalStrategy,
+          ragMode: (knowledge.contextSelection.knowledgeOnlyMode
+            ? "knowledge_only"
+            : proj.activeProjectId
+              ? "project_knowledge"
+              : "hybrid_chat") as "knowledge_only" | "project_knowledge" | "hybrid_chat",
+        }
+      : {}),
+    useMemory: memory.preferences.memoryEnabled,
+  };
+
+  const handleUploadProjectFile = async (file: File) => {
+    if (!proj.activeProjectId) return;
+    const form = new FormData();
+    form.append("file", file);
+    const upRes = await fetch("/api/attachments", {
+      method: "POST",
+      body: form,
+    });
+    if (!upRes.ok) return;
+    const upData = (await upRes.json()) as {
+      attachment?: { id: string; fileName?: string };
+      id?: string;
+    };
+    const attachmentId = upData.attachment?.id ?? upData.id;
+    if (!attachmentId) return;
+    await proj.mutateResource(`/api/projects/${proj.activeProjectId}/files`, "POST", {
+      attachmentId,
+      displayName: file.name,
+    });
+  };
+
   const handleSubmit = (files: ParsedFile[] = []) => {
     if (isAnyLoading) return;
     if (chat.workflowMode === "research" && workspace.planReviewFirst) {
       setPendingPlanFiles(files);
       void workspace.startIntakeAndPlan(chat.query, {
         conversationId: chat.activeConversationId ?? undefined,
+        workspaceId: proj.activeWorkspaceId ?? undefined,
+        projectId: proj.activeProjectId ?? undefined,
         attachmentIds: files
           .map((f) => f.attachmentId)
           .filter((id): id is string => Boolean(id)),
@@ -115,6 +210,7 @@ export default function HomePage() {
     void chat.submitQuery(chat.query, files, undefined, undefined, {
       preset: workspace.selectedPreset,
       configOverrides: workspace.configOverrides,
+      ...projectScopeOptions,
     });
   };
 
@@ -125,6 +221,24 @@ export default function HomePage() {
         onClose={() => setSidebarOverride(false)}
         isMobile={isMobile}
         onNewThread={chat.handleNewThread}
+        workspaceSection={
+          <WorkspaceProjectSidebar
+            workspaces={proj.workspaces}
+            activeWorkspace={proj.activeWorkspace}
+            projects={proj.projects}
+            archivedProjects={proj.archivedProjects}
+            activeProjectId={proj.activeProjectId}
+            onSelectWorkspace={(wsId) => void proj.selectWorkspace(wsId)}
+            onSelectProject={(pId) => void proj.selectProject(pId)}
+            onOpenProjectDashboard={(pId) => {
+              void proj.selectProject(pId);
+              setProjectDashboardOpen(true);
+            }}
+            onOpenCreateProject={() => setCreateProjectOpen(true)}
+            onOpenWorkspaceManager={() => setWsManagerOpen(true)}
+            onOpenImportProject={() => setImportProjectOpen(true)}
+          />
+        }
         conversations={chat.conversations}
         archivedConversations={chat.archivedConversations}
         activeConversationId={chat.activeConversationId}
@@ -162,6 +276,8 @@ export default function HomePage() {
           resolvedModelNotice={chat.fallbackNotice}
           onOpenPrompts={() => setPromptsOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
+          onOpenKnowledge={() => setKnowledgeOpen(true)}
+          onOpenMemory={() => setMemoryOpen(true)}
         />
 
         {chat.branches.length > 1 && !showHero && (
@@ -191,6 +307,39 @@ export default function HomePage() {
               <h1 className="mb-7 text-center text-2xl sm:text-3xl font-semibold tracking-tight text-foreground">
                 What can I help with?
               </h1>
+
+              {proj.activeProject && (
+                <ProjectContextBar
+                  workspace={proj.activeWorkspace}
+                  project={proj.activeProject}
+                  effectiveSettings={proj.effectiveSettings}
+                  files={proj.files}
+                  notes={proj.notes}
+                  savedSources={proj.savedSources}
+                  selection={proj.selection}
+                  onToggleSelection={proj.toggleSelectionItem}
+                  onOpenDashboard={() => setProjectDashboardOpen(true)}
+                  onExitProject={() => void proj.selectProject(null)}
+                />
+              )}
+
+              <KnowledgeContextBar
+                knowledgeBases={knowledge.knowledgeBases}
+                selection={knowledge.contextSelection}
+                onToggleKb={knowledge.toggleSelectedKb}
+                onChangeStrategy={(s) =>
+                  knowledge.setContextSelection((prev) => ({ ...prev, retrievalStrategy: s }))
+                }
+                onToggleKnowledgeOnly={() =>
+                  knowledge.setContextSelection((prev) => ({
+                    ...prev,
+                    knowledgeOnlyMode: !prev.knowledgeOnlyMode,
+                  }))
+                }
+                onOpenKnowledgeDrawer={() => setKnowledgeOpen(true)}
+                onOpenMemoryDialog={() => setMemoryOpen(true)}
+                onPickSuggestedQuestion={(q) => chat.setQuery(q)}
+              />
 
               {chat.workflowMode === "research" && (
                 <ResearchPresetBar
@@ -225,7 +374,13 @@ export default function HomePage() {
                     type="button"
                     onClick={() => {
                       chat.handleWorkflowModeChange(item.mode);
-                      void chat.submitQuery(item.prompt, [], item.mode);
+                      void chat.submitQuery(
+                        item.prompt,
+                        [],
+                        item.mode,
+                        undefined,
+                        projectScopeOptions
+                      );
                     }}
                     className="rounded-full border border-border bg-[#262626] px-3.5 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-[#2f2f2f] hover:text-foreground"
                   >
@@ -258,6 +413,42 @@ export default function HomePage() {
                 ))}
                 <div ref={scrollAnchorRef} />
               </div>
+            </div>
+
+            {proj.activeProject && (
+              <div className="mx-auto w-full max-w-3xl px-4">
+                <ProjectContextBar
+                  workspace={proj.activeWorkspace}
+                  project={proj.activeProject}
+                  effectiveSettings={proj.effectiveSettings}
+                  files={proj.files}
+                  notes={proj.notes}
+                  savedSources={proj.savedSources}
+                  selection={proj.selection}
+                  onToggleSelection={proj.toggleSelectionItem}
+                  onOpenDashboard={() => setProjectDashboardOpen(true)}
+                  onExitProject={() => void proj.selectProject(null)}
+                />
+              </div>
+            )}
+
+            <div className="mx-auto w-full max-w-3xl px-4">
+              <KnowledgeContextBar
+                knowledgeBases={knowledge.knowledgeBases}
+                selection={knowledge.contextSelection}
+                onToggleKb={knowledge.toggleSelectedKb}
+                onChangeStrategy={(s) =>
+                  knowledge.setContextSelection((prev) => ({ ...prev, retrievalStrategy: s }))
+                }
+                onToggleKnowledgeOnly={() =>
+                  knowledge.setContextSelection((prev) => ({
+                    ...prev,
+                    knowledgeOnlyMode: !prev.knowledgeOnlyMode,
+                  }))
+                }
+                onOpenKnowledgeDrawer={() => setKnowledgeOpen(true)}
+                onOpenMemoryDialog={() => setMemoryOpen(true)}
+              />
             </div>
 
             {chat.workflowMode === "research" && (
@@ -299,7 +490,10 @@ export default function HomePage() {
           void refreshSettingsAndCapabilities();
           void platform.loadProvidersAndModels();
           void platform.loadPrompts();
-          void chat.refreshConversations();
+          void chat.refreshConversations({ projectId: proj.activeProjectId });
+          if (proj.activeWorkspaceId) {
+            void proj.selectWorkspace(proj.activeWorkspaceId);
+          }
         }}
       />
 
@@ -354,6 +548,8 @@ export default function HomePage() {
           const question = workspace.lastIntakeRequest?.question || chat.query;
           await workspace.startIntakeAndPlan(question, {
             conversationId: chat.activeConversationId ?? undefined,
+            workspaceId: proj.activeWorkspaceId ?? undefined,
+            projectId: proj.activeProjectId ?? undefined,
             clarificationAnswers: answers,
             skippedClarification: skip,
           });
@@ -374,6 +570,7 @@ export default function HomePage() {
               preset: approved.draft.plan.config.preset,
               planDraftId: approved.draft.id,
               configOverrides: approved.draft.plan.config,
+              ...projectScopeOptions,
             }
           );
         }}
@@ -392,6 +589,130 @@ export default function HomePage() {
         onSaveReportVersion={workspace.saveReportVersion}
         onRunFollowUp={workspace.runFollowUp}
         getExportUrl={workspace.exportUrl}
+      />
+
+      <ProjectDashboardDrawer
+        open={projectDashboardOpen}
+        onOpenChange={setProjectDashboardOpen}
+        project={proj.activeProject}
+        stats={proj.activeProjectStats}
+        effectiveSettings={proj.effectiveSettings}
+        folders={proj.folders}
+        files={proj.files}
+        notes={proj.notes}
+        savedSources={proj.savedSources}
+        collections={proj.collections}
+        collectionItems={proj.collectionItems}
+        activity={proj.activity}
+        conversations={chat.conversations}
+        selection={proj.selection}
+        busy={proj.busy}
+        error={proj.error}
+        onToggleSelection={proj.toggleSelectionItem}
+        onSelectConversation={(conv) => {
+          void chat.handleSelectConversation(conv);
+          setProjectDashboardOpen(false);
+        }}
+        onStartNewProjectChat={() => {
+          chat.handleWorkflowModeChange("chat");
+          chat.handleNewThread();
+          setProjectDashboardOpen(false);
+        }}
+        onStartNewProjectResearch={() => {
+          chat.handleWorkflowModeChange("research");
+          chat.handleNewThread();
+          setProjectDashboardOpen(false);
+        }}
+        onUpdateProject={proj.updateProject}
+        onDuplicateProject={(projectId) => proj.duplicateProject(projectId)}
+        onDeleteProject={proj.deleteProject}
+        onMutateResource={proj.mutateResource}
+        onLoadCollectionItems={proj.loadCollectionItems}
+        onSearchProject={proj.searchProjectScope}
+        onUploadProjectFile={handleUploadProjectFile}
+      />
+
+      <CreateProjectDialog
+        open={createProjectOpen}
+        onOpenChange={setCreateProjectOpen}
+        templates={proj.templates}
+        workspaces={proj.workspaces}
+        activeWorkspaceId={proj.activeWorkspaceId}
+        busy={proj.busy}
+        error={proj.error}
+        onCreate={proj.createProject}
+      />
+
+      <WorkspaceManagerDialog
+        open={wsManagerOpen}
+        onOpenChange={setWsManagerOpen}
+        workspaces={proj.workspaces}
+        activeWorkspace={proj.activeWorkspace}
+        busy={proj.busy}
+        error={proj.error}
+        onCreateWorkspace={proj.createWorkspace}
+        onUpdateWorkspace={proj.updateWorkspace}
+        onDeleteWorkspace={proj.deleteWorkspace}
+        onSelectWorkspace={(wsId) => void proj.selectWorkspace(wsId)}
+      />
+
+      <ImportProjectDialog
+        open={importProjectOpen}
+        onOpenChange={setImportProjectOpen}
+        busy={proj.busy}
+        error={proj.error}
+        onImport={proj.importProjectBundle}
+      />
+
+      <KnowledgeDrawer
+        open={knowledgeOpen}
+        onOpenChange={setKnowledgeOpen}
+        knowledgeBases={knowledge.knowledgeBases}
+        embeddingModels={knowledge.embeddingModels}
+        activeKb={knowledge.activeKbDetail}
+        stats={knowledge.stats}
+        documents={knowledge.documents}
+        activity={knowledge.activity}
+        searchHits={knowledge.searchHits}
+        lastTrace={knowledge.lastTrace}
+        contextSelection={knowledge.contextSelection}
+        projectId={proj.activeProjectId}
+        workspaceId={proj.activeWorkspaceId}
+        projectNotes={proj.notes}
+        projectSources={proj.savedSources}
+        busy={knowledge.busy}
+        error={knowledge.error}
+        onSelectKb={(kbId) => void knowledge.loadKbDetail(kbId)}
+        onToggleKbInContext={knowledge.toggleSelectedKb}
+        onCreateKb={knowledge.createKnowledgeBase}
+        onUpdateKb={knowledge.updateKnowledgeBase}
+        onDeleteKb={knowledge.deleteKnowledgeBase}
+        onUploadFile={knowledge.uploadFileToKb}
+        onIngestSource={knowledge.ingestSourceToKb}
+        onMutateDocument={knowledge.mutateDocument}
+        onFetchChunks={knowledge.fetchDocumentChunks}
+        onSearch={knowledge.runSearch}
+        onAnalyze={knowledge.runAnalysis}
+      />
+
+      <MemoryManagerDialog
+        open={memoryOpen}
+        onOpenChange={setMemoryOpen}
+        memories={memory.memories}
+        preferences={memory.preferences}
+        summary={memory.summary}
+        activeProjectId={proj.activeProjectId}
+        activeConversationId={chat.activeConversationId}
+        busy={memory.busy}
+        error={memory.error}
+        onUpdatePreferences={memory.updatePreferences}
+        onCreateMemory={memory.createMemory}
+        onUpdateMemory={memory.updateMemory}
+        onDeleteMemory={memory.deleteMemory}
+        onReviewSuggestion={memory.reviewSuggestion}
+        onClearScope={memory.clearScope}
+        onSearchMemories={memory.loadMemories}
+        onGenerateSummary={() => memory.generateConversationSummary()}
       />
     </div>
   );

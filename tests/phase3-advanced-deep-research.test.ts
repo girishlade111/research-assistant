@@ -648,7 +648,7 @@ describe("Phase 3: Advanced Deep Research & Workspace", () => {
     );
     expect(openApiRes.status).toBe(200);
     const openApiJson = (await openApiRes.json()) as { info: { version: string }; paths: Record<string, unknown> };
-    expect(openApiJson.info.version).toBe("0.4.0-phase3");
+    expect(openApiJson.info.version).toBe("0.6.0-phase5");
     expect(openApiJson.paths["/api/research/intake"]).toBeTruthy();
     expect(openApiJson.paths["/api/research/{id}/export"]).toBeTruthy();
 

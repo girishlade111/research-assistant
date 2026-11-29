@@ -25,6 +25,27 @@ function buildHeaders(apiKey: string): Record<string, string> {
 
 function serializeMessages(messages: LLMRequestOptions["messages"]) {
   return messages.map((msg) => {
+    if (msg.role === "tool") {
+      return {
+        role: "tool",
+        tool_call_id: msg.toolCallId || "call_1",
+        content: msg.content,
+      };
+    }
+    if (msg.role === "assistant" && msg.toolCalls && msg.toolCalls.length > 0) {
+      return {
+        role: "assistant",
+        content: msg.content || null,
+        tool_calls: msg.toolCalls.map((tc) => ({
+          id: tc.id,
+          type: "function",
+          function: {
+            name: tc.name,
+            arguments: tc.rawArguments || JSON.stringify(tc.arguments ?? {}),
+          },
+        })),
+      };
+    }
     if (!msg.parts || msg.parts.length === 0) {
       return { role: msg.role, content: msg.content };
     }

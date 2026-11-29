@@ -22,6 +22,7 @@ import {
 import { parseRunCheckpoint } from "./checkpoints";
 import { getResearchEventHub } from "./events";
 import { getResearchRepository, type ResearchRepository } from "./store";
+import { SqliteExecutionRepository } from "../agents/executions";
 
 const WORKER_ID = `worker_${process.pid}_${crypto.randomUUID().slice(0, 6)}`;
 const LEASE_MS = 180_000;
@@ -54,6 +55,8 @@ function getActiveJobs(): Map<string, ActiveJobEntry> {
 
 export interface EnqueueResearchJobParams {
   sessionId: string;
+  workspaceId?: string;
+  projectId?: string;
   conversationId?: string;
   idempotencyKey?: string;
   title?: string;
@@ -70,6 +73,9 @@ export interface EnqueueResearchJobParams {
   approvedPlan?: EditableResearchPlan;
   researchConfig?: ResearchRunConfig;
   parentResearchId?: string;
+  knowledgeBaseIds?: string[];
+  selectedDocumentIds?: string[];
+  retrievalStrategy?: "keyword" | "semantic" | "hybrid" | "auto";
   repository?: ResearchRepository;
 }
 
@@ -133,6 +139,8 @@ export function enqueueResearchJob(params: EnqueueResearchJobParams): {
   const run: ResearchRunRecord = {
     id: researchId,
     sessionId: params.sessionId,
+    workspaceId: params.workspaceId,
+    projectId: params.projectId,
     conversationId: params.conversationId,
     idempotencyKey: params.idempotencyKey,
     title: params.title,
@@ -157,6 +165,9 @@ export function enqueueResearchJob(params: EnqueueResearchJobParams): {
   const promise = launchWorkerExecution(run, params.files, params.apiKeys, repo, {
     approvedPlan: params.approvedPlan,
     researchConfig: effectiveConfig,
+    knowledgeBaseIds: params.knowledgeBaseIds,
+    selectedDocumentIds: params.selectedDocumentIds,
+    retrievalStrategy: params.retrievalStrategy,
   });
 
   // Opportunistic retention cleanup
@@ -177,6 +188,9 @@ export function launchWorkerExecution(
   extras?: {
     approvedPlan?: EditableResearchPlan;
     researchConfig?: ResearchRunConfig;
+    knowledgeBaseIds?: string[];
+    selectedDocumentIds?: string[];
+    retrievalStrategy?: "keyword" | "semantic" | "hybrid" | "auto";
   }
 ): Promise<ResearchResult> {
   const activeJobs = getActiveJobs();
@@ -216,6 +230,8 @@ export function launchWorkerExecution(
       const result = await runDeepResearchOrchestrator({
         researchId: run.id,
         sessionId: run.sessionId,
+        workspaceId: run.workspaceId,
+        projectId: run.projectId,
         workerId: WORKER_ID,
         query: run.query,
         workflowMode: run.workflowMode,
@@ -227,6 +243,9 @@ export function launchWorkerExecution(
         approvedPlanVersion: run.approvedPlanVersion,
         approvedPlan: extras?.approvedPlan,
         researchConfig: resolvedConfig,
+        knowledgeBaseIds: extras?.knowledgeBaseIds,
+        selectedDocumentIds: extras?.selectedDocumentIds,
+        retrievalStrategy: extras?.retrievalStrategy,
         parentResearchId: run.parentResearchId,
         files,
         apiKeys,
@@ -428,6 +447,11 @@ export function recoverStaleJobsOnStartup(
   let deferred = 0;
 
   try {
+    try {
+      new SqliteExecutionRepository().recoverInterruptedExecutionsOnStartup();
+    } catch {
+      // Non-fatal if executions table not yet initialized
+    }
     const stale = repo.listStaleRuns(nowIso);
     for (const run of stale) {
       if (TERMINAL_STATES.has(run.state)) continue;

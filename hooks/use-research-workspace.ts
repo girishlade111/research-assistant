@@ -69,6 +69,8 @@ export function useResearchWorkspace({
       question: string,
       options?: {
         conversationId?: string;
+        workspaceId?: string;
+        projectId?: string;
         attachmentIds?: string[];
         clarificationAnswers?: Record<string, string>;
         skippedClarification?: boolean;
@@ -104,6 +106,8 @@ export function useResearchWorkspace({
           body: JSON.stringify({
             ...intake,
             conversationId: options?.conversationId,
+            workspaceId: options?.workspaceId,
+            projectId: options?.projectId,
             createDraft: true,
           }),
         });

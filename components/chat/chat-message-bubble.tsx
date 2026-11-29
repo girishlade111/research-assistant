@@ -243,6 +243,32 @@ export const ChatMessageBubble = memo(
             <SourcesSection sources={message.sources} />
           )}
 
+          {meta?.knowledgeRetrieval && meta.knowledgeRetrieval.citations.length > 0 && (
+            <div className="mt-2.5 rounded-xl border border-border bg-[#1d1d1d] p-2.5 text-xs space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                <span className="font-medium text-foreground">
+                  Knowledge Citations ({meta.knowledgeRetrieval.citations.length})
+                </span>
+                <span>strategy: {meta.knowledgeRetrieval.actualStrategy}</span>
+              </div>
+              <div className="space-y-1">
+                {meta.knowledgeRetrieval.citations.map((cit) => (
+                  <div
+                    key={cit.citationId}
+                    className="rounded-lg border border-border/70 bg-[#252525] px-2.5 py-1.5 text-[11px]"
+                  >
+                    <div className="font-medium text-foreground">
+                      [{cit.label}] {cit.sourceTitle}
+                      {cit.pageNumber !== undefined ? ` (p.${cit.pageNumber})` : ""}
+                      {cit.sectionPath ? ` - ${cit.sectionPath}` : ""}
+                    </div>
+                    <p className="mt-0.5 text-muted-foreground line-clamp-2">{cit.quote}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {isFinalized && !message.error && (rawCopyText || message.fullResult) && (
             <div className="mt-3 flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
               {rawCopyText && (

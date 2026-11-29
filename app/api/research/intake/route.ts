@@ -37,7 +37,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const { createDraft, conversationId, ...intake } = parsed.data;
+    const { createDraft, conversationId, workspaceId, projectId, ...intake } = parsed.data;
     const assessment = assessResearchIntake(intake);
 
     let draft = null;
@@ -45,6 +45,8 @@ export async function POST(req: Request) {
       const built = buildPlanDraftFromIntake(intake, getEngineEnvConfig());
       draft = getResearchPlanRepository().createDraft({
         ownerScope: access.sessionId,
+        workspaceId,
+        projectId,
         conversationId,
         title: built.title,
         intake,

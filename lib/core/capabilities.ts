@@ -9,6 +9,7 @@ export interface CapabilityProbeInputs {
   recoveryOk: boolean;
   anyProviderConfigured: boolean;
   byokEncryptionConfigured?: boolean;
+  embeddingProviderConfigured?: boolean;
   searxngReady: boolean;
   crawl4aiReady: boolean;
   egressProxyReady: boolean;
@@ -21,12 +22,9 @@ const PLANNED_FEATURES: Array<{
   phase: number;
   dependencies: string[];
 }> = [
-  { id: "knowledge_bases", name: "Knowledge Bases", phase: 5, dependencies: ["projects", "file_processing", "database"] },
-  { id: "agents", name: "Custom Agents", phase: 6, dependencies: ["normal_chat", "projects", "settings"] },
-  { id: "skills", name: "Skills Runtime", phase: 6, dependencies: ["agents"] },
   { id: "plugins", name: "Plugins", phase: 7, dependencies: ["tools", "auth"] },
-  { id: "connectors", name: "External Connectors", phase: 7, dependencies: ["plugins", "projects", "auth"] },
-  { id: "automations", name: "Research Automations", phase: 8, dependencies: ["deep_research", "projects", "jobs"] },
+  { id: "connectors", name: "External Connectors", phase: 7, dependencies: ["plugins", "projects", "knowledge_bases", "auth"] },
+  { id: "automations", name: "Research Automations", phase: 8, dependencies: ["deep_research", "projects", "knowledge_bases", "jobs"] },
 ];
 
 export function buildCapabilityRegistry(
@@ -209,9 +207,174 @@ export function buildCapabilityRegistry(
       dependencies: ["database"],
       reason: "Personal workspace scoping and switching active; multi-user membership deferred to Phase 10",
     },
-    knowledge_bases: undefined as unknown as CapabilityDefinition,
-    agents: undefined as unknown as CapabilityDefinition,
-    skills: undefined as unknown as CapabilityDefinition,
+    knowledge_bases: {
+      id: "knowledge_bases",
+      name: "Knowledge Bases",
+      phase: 5,
+      category: "platform",
+      status: coreDbReady ? "AVAILABLE" : "UNAVAILABLE",
+      dependencies: ["database", "projects", "file_processing"],
+      reason: "Personal, workspace, and project knowledge bases active with SQLite document registry and FTS5/BM25 keyword retrieval",
+    },
+    knowledge_ingestion: {
+      id: "knowledge_ingestion",
+      name: "Document Ingestion & Chunking",
+      phase: 5,
+      category: "platform",
+      status: coreDbReady ? "AVAILABLE" : "UNAVAILABLE",
+      dependencies: ["knowledge_bases", "file_processing"],
+    },
+    knowledge_keyword_search: {
+      id: "knowledge_keyword_search",
+      name: "Knowledge Keyword Search",
+      phase: 5,
+      category: "platform",
+      status: coreDbReady ? "AVAILABLE" : "UNAVAILABLE",
+      dependencies: ["knowledge_bases", "database"],
+    },
+    knowledge_embeddings: {
+      id: "knowledge_embeddings",
+      name: "Embedding Provider Gateway",
+      phase: 5,
+      category: "platform",
+      status: !coreDbReady
+        ? "UNAVAILABLE"
+        : inputs.embeddingProviderConfigured
+          ? "LIVE_VERIFICATION_DEFERRED"
+          : "NOT_CONFIGURED",
+      dependencies: ["provider_gateway"],
+      reason: inputs.embeddingProviderConfigured
+        ? "Embedding adapters configured; external vector API verification deferred pending explicit billable run"
+        : "Configure an embedding-capable provider (OpenAI, Gemini, NVIDIA, Mistral, Ollama, or OpenAI-compatible) to generate vectors",
+    },
+    knowledge_semantic_search: {
+      id: "knowledge_semantic_search",
+      name: "Semantic Vector Search",
+      phase: 5,
+      category: "platform",
+      status: !coreDbReady
+        ? "UNAVAILABLE"
+        : inputs.embeddingProviderConfigured
+          ? "LIVE_VERIFICATION_DEFERRED"
+          : "NOT_CONFIGURED",
+      dependencies: ["knowledge_embeddings", "database"],
+      reason: inputs.embeddingProviderConfigured
+        ? "SQLite bounded cosine vector store ready; live remote embedding verification deferred"
+        : "Semantic search requires configured embedding provider and indexed document vectors",
+    },
+    knowledge_hybrid_search: {
+      id: "knowledge_hybrid_search",
+      name: "Hybrid Retrieval (RRF & Rerank)",
+      phase: 5,
+      category: "platform",
+      status: coreDbReady ? "AVAILABLE" : "UNAVAILABLE",
+      dependencies: ["knowledge_keyword_search"],
+      reason: "Active with Reciprocal Rank Fusion + deterministic reranking; automatically falls back to keyword retrieval if embeddings are unavailable",
+    },
+    knowledge_chat_rag: {
+      id: "knowledge_chat_rag",
+      name: "Knowledge-Grounded Chat (RAG)",
+      phase: 5,
+      category: "core",
+      status: !coreDbReady
+        ? "UNAVAILABLE"
+        : inputs.anyProviderConfigured
+          ? "AVAILABLE"
+          : "NOT_CONFIGURED",
+      dependencies: ["normal_chat", "knowledge_bases"],
+    },
+    knowledge_research_rag: {
+      id: "knowledge_research_rag",
+      name: "Knowledge Corpus Deep Research",
+      phase: 5,
+      category: "research",
+      status: !coreDbReady
+        ? "UNAVAILABLE"
+        : inputs.anyProviderConfigured
+          ? "LIVE_VERIFICATION_DEFERRED"
+          : "NOT_CONFIGURED",
+      dependencies: ["knowledge_bases", "research_planning"],
+      reason: "Knowledge-only corpus discovery and verification wired; unmocked live run verification deferred",
+    },
+    memory_personal: {
+      id: "memory_personal",
+      name: "Persistent Personal Memory",
+      phase: 5,
+      category: "platform",
+      status: coreDbReady ? "AVAILABLE" : "UNAVAILABLE",
+      dependencies: ["database", "settings"],
+    },
+    memory_project: {
+      id: "memory_project",
+      name: "Project & Workspace Memory",
+      phase: 5,
+      category: "platform",
+      status: coreDbReady ? "AVAILABLE" : "UNAVAILABLE",
+      dependencies: ["projects", "memory_personal"],
+    },
+    memory_suggestions: {
+      id: "memory_suggestions",
+      name: "Opt-In Memory Suggestions",
+      phase: 5,
+      category: "platform",
+      status: coreDbReady ? "AVAILABLE" : "UNAVAILABLE",
+      dependencies: ["memory_personal"],
+    },
+    conversation_summaries: {
+      id: "conversation_summaries",
+      name: "Conversation Branch Summaries",
+      phase: 5,
+      category: "core",
+      status: coreDbReady ? "AVAILABLE" : "UNAVAILABLE",
+      dependencies: ["conversations"],
+    },
+    agents: {
+      id: "agents",
+      name: "Built-In & Custom Agents",
+      phase: 6,
+      category: "platform",
+      status: coreDbReady ? "AVAILABLE" : "UNAVAILABLE",
+      dependencies: ["database", "provider_gateway", "knowledge_bases"],
+      reason: inputs.anyProviderConfigured
+        ? "12 built-in agents, custom agent builder, versioning, delegation, and execution runtime active; live third-party model execution deferred where external keys are absent"
+        : "Agent management and deterministic local tools active; configure an AI provider for live LLM agent completions",
+    },
+    skills: {
+      id: "skills",
+      name: "Reusable Skills & SKILL.md",
+      phase: 6,
+      category: "platform",
+      status: coreDbReady ? "AVAILABLE" : "UNAVAILABLE",
+      dependencies: ["database"],
+      reason: "24 built-in skills, SKILL.md parser, safe package import/export, variable validation, and progressive loading active; imported scripts remain inert non-executable references",
+    },
+    tool_registry: {
+      id: "tool_registry",
+      name: "Unified Tool Registry & Executor",
+      phase: 6,
+      category: "platform",
+      status: coreDbReady ? "AVAILABLE" : "UNAVAILABLE",
+      dependencies: ["database", "knowledge_bases", "projects"],
+      reason: "Typed tool registry, risk classification, argument validation, safe math/data tools, and service-backed read/write tools active; Docker search/crawl and sandboxes report UNAVAILABLE locally",
+    },
+    tool_approvals: {
+      id: "tool_approvals",
+      name: "Tool Permission & Approval Workflow",
+      phase: 6,
+      category: "platform",
+      status: coreDbReady ? "AVAILABLE" : "UNAVAILABLE",
+      dependencies: ["tool_registry", "database"],
+      reason: "Pending invocation argument-bound approvals, replay prevention, and single-use consumption active",
+    },
+    workflows: {
+      id: "workflows",
+      name: "Multi-Agent Workflows & Templates",
+      phase: 6,
+      category: "platform",
+      status: coreDbReady ? "AVAILABLE" : "UNAVAILABLE",
+      dependencies: ["agents", "skills", "tool_registry"],
+      reason: "8 workflow templates, DAG cycle validation, condition schema, sequential/parallel/supervisor/reviewer orchestration, and execution history active",
+    },
     plugins: undefined as unknown as CapabilityDefinition,
     connectors: undefined as unknown as CapabilityDefinition,
     automations: undefined as unknown as CapabilityDefinition,

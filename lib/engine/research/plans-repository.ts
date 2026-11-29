@@ -151,6 +151,8 @@ export class SqliteResearchPlanRepository {
     return {
       id: row.id as string,
       ownerScope: row.owner_scope as string,
+      ...(row.workspace_id ? { workspaceId: row.workspace_id as string } : {}),
+      ...(row.project_id ? { projectId: row.project_id as string } : {}),
       ...(row.conversation_id ? { conversationId: row.conversation_id as string } : {}),
       ...(row.parent_plan_id ? { parentPlanId: row.parent_plan_id as string } : {}),
       title: row.title as string,
@@ -180,6 +182,8 @@ export class SqliteResearchPlanRepository {
   createDraft(input: {
     id?: string;
     ownerScope: string;
+    workspaceId?: string;
+    projectId?: string;
     conversationId?: string;
     parentPlanId?: string;
     title: string;
@@ -201,14 +205,16 @@ export class SqliteResearchPlanRepository {
     this.db
       .prepare(
         `INSERT INTO research_plan_drafts (
-          id, owner_scope, conversation_id, parent_plan_id, title, status, version,
+          id, owner_scope, workspace_id, project_id, conversation_id, parent_plan_id, title, status, version,
           intake_json, plan_json, approved_snapshot_json, approved_at, research_id,
           created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?)`
       )
       .run(
         id,
         input.ownerScope,
+        input.workspaceId ?? null,
+        input.projectId ?? null,
         input.conversationId ?? null,
         input.parentPlanId ?? null,
         input.title.slice(0, 200),
@@ -355,6 +361,8 @@ export class SqliteResearchPlanRepository {
 
     return this.createDraft({
       ownerScope,
+      workspaceId: existing.workspaceId,
+      projectId: existing.projectId,
       conversationId: existing.conversationId,
       parentPlanId: existing.id,
       title: patch.title ?? existing.title,

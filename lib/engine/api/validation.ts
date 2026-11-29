@@ -6,6 +6,7 @@ import {
   ResearchConfigOverridesSchema,
   RoutingStrategySchema,
 } from "../../core/validation";
+import { RAG_MODES, RETRIEVAL_STRATEGIES } from "../../core/knowledge";
 import { RESEARCH_PRESET_IDS } from "../../core/research";
 import { ResearchError } from "../errors";
 import { authenticateRequest, attachSessionCookie, type AccessContext } from "../security/access";
@@ -65,6 +66,22 @@ export const ResearchPostRequestSchema = z.object({
   assistantMessageId: z.string().trim().min(3).max(80).optional(),
   regenerateFromMessageId: z.string().trim().min(3).max(80).optional(),
   branchId: z.string().trim().min(2).max(80).optional(),
+  workspaceId: z.string().trim().min(3).max(80).optional(),
+  projectId: z.string().trim().min(3).max(80).optional(),
+  selectedAttachmentIds: z.array(z.string().trim().min(3).max(120)).max(25).optional(),
+  selectedNoteIds: z.array(z.string().trim().min(3).max(120)).max(25).optional(),
+  selectedSourceIds: z.array(z.string().trim().min(3).max(120)).max(25).optional(),
+  selectedResearchIds: z.array(z.string().trim().min(3).max(120)).max(15).optional(),
+  knowledgeBaseIds: z.array(z.string().trim().min(3).max(80)).max(20).optional(),
+  selectedDocumentIds: z.array(z.string().trim().min(3).max(80)).max(40).optional(),
+  retrievalStrategy: z.enum(RETRIEVAL_STRATEGIES).optional(),
+  ragMode: z.enum(RAG_MODES).optional(),
+  useMemory: z.boolean().optional().default(true),
+  memoryScopeMode: z.enum(["all", "personal", "project", "off"]).optional(),
+  agentId: z.string().trim().min(3).max(80).optional(),
+  skillIds: z.array(z.string().trim().min(3).max(80)).max(12).optional(),
+  skillInputs: z.record(z.string(), z.unknown()).optional(),
+  useAgentRuntime: z.boolean().optional().default(false),
   preset: z.enum(RESEARCH_PRESET_IDS).optional(),
   planDraftId: z.string().trim().min(3).max(80).optional(),
   configOverrides: ResearchConfigOverridesSchema.optional(),

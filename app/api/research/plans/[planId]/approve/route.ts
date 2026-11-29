@@ -74,6 +74,8 @@ export async function POST(
     const snapshot = approved.approvedSnapshot ?? approved.plan;
     const { run } = enqueueResearchJob({
       sessionId: access.sessionId,
+      workspaceId: approved.workspaceId,
+      projectId: approved.projectId,
       conversationId: approved.conversationId,
       title: approved.title,
       query: approved.intake.question,

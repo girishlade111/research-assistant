@@ -15,12 +15,14 @@
 | BUG-026 | Worker-thread/container sandbox for DOCX `mammoth` and client uploads | MEDIUM | `lib/engine/file-parser.ts` | Phase 10 | No |
 | BUG-030 | Full WCAG 2.2 AA audit + browser OCR (`NEW-005`) runtime verification | MEDIUM | `components/`, `lib/engine/file-parser.ts` | Phase 9 / Final QA | No |
 | BUG-033 | Vitest coverage instrumentation & CI thresholds | LOW | `vitest.config.ts`, `.github/workflows/ci.yml` | Phase 10 | No |
-| BUG-034 | Full schema-generated OpenAPI 3.1 + contract fuzzing (lightweight OpenAPI updated to `0.4.0-phase3`) | LOW | `app/api/openapi.json/route.ts` | Phase 10 | No |
+| BUG-034 | Full schema-generated OpenAPI 3.1 + contract fuzzing (lightweight OpenAPI updated to `0.6.0-phase5`) | LOW | `app/api/openapi.json/route.ts` | Phase 10 | No |
 | BUG-040 | Digest-pinned Docker base images & Trivy/SBOM scan | LOW | `Dockerfile`, `.github/workflows/ci.yml` | Phase 10 | No |
 | BUG-044 | Wire `lib/engine/benchmark/harness.ts` into CI | LOW | `.github/workflows/ci.yml` | Phase 10 | No |
-| BUG-045 | Automated regex/NER PII warning on attachment upload | LOW | `lib/engine/file-parser.ts` | Phase 5 / 9 | No |
+| BUG-045 | Automated regex/NER PII warning on attachment upload (memory secret/high-risk PII filter implemented in Phase 5; attachment parser NER deferred) | LOW | `lib/engine/file-parser.ts` | Phase 9 | No |
 | MEDIA-001 | Local audio transcription (Whisper/FFmpeg) & video frame/audio understanding pipeline | MEDIUM | `lib/engine/attachments/`, `lib/core/attachments.ts` | AWS EC2 / Later Phase | No |
 | PROV-001 | Live unmocked verification across newly added providers | MEDIUM | `lib/engine/providers/` | User-triggered live verification | No |
 | UI-002 | In-chat prompt variable quick-edit drawer & live SSE token/context HUD refinement | LOW | `components/chat/`, `components/search/` | Phase 9 | No |
-| RES-001 | Direct interactive task-level wave orchestration inside `runDeepResearchOrchestrator` for multi-branch follow-up DAG tasks (currently plan seeding + stage tracking runs alongside search/crawl loop; `runTaskDagWaves` helper verified independently) | LOW | `lib/engine/orchestrator.ts`, `lib/engine/research/task-graph.ts` | Phase 4 / 10 | No |
+| RES-001 | Direct interactive task-level wave orchestration inside `runDeepResearchOrchestrator` for multi-branch follow-up DAG tasks (currently plan seeding + stage tracking runs alongside search/crawl loop; `runTaskDagWaves` helper verified independently) | LOW | `lib/engine/orchestrator.ts`, `lib/engine/research/task-graph.ts` | Phase 10 | No |
 | RES-002 | Native server-side binary PDF/DOCX renderer for exports (HTML print-ready view & Markdown/CSV/BibTeX/RIS implemented) | LOW | `lib/engine/report/exports.ts` | Phase 9 / 10 | No |
+| PROJ-001 | Interactive Playwright E2E coverage & drag-and-drop folder reordering UI for Phase 4 Workspaces & Projects | LOW | `components/projects/`, `tests/` | Phase 9 / 10 | No |
+| KNOW-001 | Live unmocked verification of remote Embedding Providers, live Deep Research + KB corpus runs, optional external reranker adapters, and interactive Playwright E2E for Knowledge Drawer & Memory Manager | LOW | `lib/engine/knowledge/`, `lib/engine/orchestrator.ts`, `components/knowledge/`, `components/memory/` | Live Verification / Phase 9 | No |

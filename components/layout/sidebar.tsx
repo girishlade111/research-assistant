@@ -42,6 +42,7 @@ interface SidebarProps {
   onClearHistory: () => void;
   onDeleteHistoryItem: (id: string) => void;
   activeQuery?: string | null;
+  workspaceSection?: React.ReactNode;
 }
 
 export function Sidebar({
@@ -64,6 +65,7 @@ export function Sidebar({
   onClearHistory,
   onDeleteHistoryItem,
   activeQuery,
+  workspaceSection,
 }: SidebarProps) {
   const [historySearch, setHistorySearch] = useState("");
   const [showArchived, setShowArchived] = useState(false);
@@ -257,6 +259,7 @@ export function Sidebar({
       )}
 
       <div className="flex-1 overflow-y-auto pr-0.5 space-y-4">
+        {workspaceSection}
         {usingServerConversations ? (
           filteredConversations.length > 0 ? (
             <div className="space-y-0.5">

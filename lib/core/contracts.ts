@@ -139,6 +139,11 @@ export interface ConversationMessageRecord {
     fullResult?: ResearchResult;
     toolCalls?: NormalizedToolCall[];
     routingDecision?: RoutingDecision;
+    agentId?: string;
+    agentVersion?: number;
+    agentName?: string;
+    executionId?: string;
+    skillIds?: string[];
   };
   createdAt: string;
   updatedAt: string;
@@ -489,8 +494,22 @@ export type CapabilityId =
   | "projects"
   | "workspaces"
   | "knowledge_bases"
+  | "knowledge_ingestion"
+  | "knowledge_keyword_search"
+  | "knowledge_embeddings"
+  | "knowledge_semantic_search"
+  | "knowledge_hybrid_search"
+  | "knowledge_chat_rag"
+  | "knowledge_research_rag"
+  | "memory_personal"
+  | "memory_project"
+  | "memory_suggestions"
+  | "conversation_summaries"
   | "agents"
   | "skills"
+  | "tool_registry"
+  | "tool_approvals"
+  | "workflows"
   | "plugins"
   | "connectors"
   | "automations";
@@ -606,16 +625,38 @@ export interface ToolExecutionContext {
   actor: AuthenticatedActor;
   conversationId?: string;
   researchId?: string;
+  workspaceId?: string;
+  projectId?: string;
+  agentId?: string;
+  executionId?: string;
   signal: AbortSignal;
   permissions: readonly PlatformPermission[];
+  apiKeys?: ApiKeys;
 }
 
 export interface ToolDefinition<TInput = unknown, TOutput = unknown> {
   readonly id: string;
   readonly name: string;
   readonly description: string;
+  readonly category?: string;
+  readonly riskClass?:
+    | "READ_ONLY"
+    | "EXTERNAL_READ"
+    | "LOCAL_WRITE"
+    | "EXTERNAL_WRITE"
+    | "DESTRUCTIVE"
+    | "SENSITIVE"
+    | "UNAVAILABLE";
+  readonly requiredResources?: readonly string[];
+  readonly externalTransmission?: boolean;
+  readonly sideEffect?: "none" | "local_state" | "external_state" | "delegation";
+  readonly timeoutMs?: number;
+  readonly supportsCancellation?: boolean;
+  readonly requiresApprovalByDefault?: boolean;
+  readonly pluginId?: string;
   readonly inputSchema?: Record<string, unknown>;
   readonly requiredPermissions: readonly PlatformPermission[];
+  isAvailable?(ctx?: Partial<ToolExecutionContext>): { available: boolean; reason?: string };
   execute(input: TInput, ctx: ToolExecutionContext): Promise<TOutput>;
 }
 
@@ -666,18 +707,29 @@ export interface KnowledgeBaseIngestionContract {
     workspaceId: string;
     projectId: string;
     attachmentId: string;
-  }): Promise<{ indexedChunks: number; status: "indexed" | "unsupported" }>;
-  removeIndexedResource(input: { ownerScope: string; resourceId: string }): Promise<void>;
+    kbId?: string;
+  }): Promise<{ indexedChunks: number; status: "indexed" | "unsupported"; documentId?: string }>;
+  removeIndexedResource(input: { ownerScope: string; resourceId: string; kbId?: string }): Promise<void>;
 }
 
 export interface ProjectMemoryProvider {
-  listProjectMemories(input: { ownerScope: string; projectId: string }): Promise<Array<{ id: string; summary: string }>>;
+  listProjectMemories(input: {
+    ownerScope: string;
+    projectId: string;
+    query?: string;
+    limit?: number;
+  }): Promise<Array<{ id: string; summary: string; category?: string; pinned?: boolean }>>;
 }
 
 export interface ProjectAgentPolicyContract {
+  defaultAgentId?: string;
   allowedToolNames?: string[];
   defaultSkillIds?: string[];
   connectorScopes?: string[];
+  allowDelegation?: boolean;
+  maxDelegationDepth?: number;
+  requireApprovalForWrites?: boolean;
+  maxToolCallsPerRun?: number;
 }
 
 export interface ConversationRepository {
@@ -716,8 +768,6 @@ export interface ConversationRepository {
         ConversationRecord,
         | "title"
         | "archived"
-        | "workspaceId"
-        | "projectId"
         | "workflowMode"
         | "searchMode"
         | "selectedModel"
@@ -725,7 +775,10 @@ export interface ConversationRepository {
         | "generationSettings"
         | "activeBranchId"
       >
-    >
+    > & {
+      workspaceId?: string | null;
+      projectId?: string | null;
+    }
   ): ConversationRecord | null;
   deleteConversation(actor: AuthenticatedActor, conversationId: string): boolean;
   appendMessage(

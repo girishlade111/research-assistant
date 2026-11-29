@@ -36,6 +36,38 @@ function buildGeminiBody(options: LLMRequestOptions): Record<string, unknown> {
       continue;
     }
 
+    if (msg.role === "tool") {
+      contents.push({
+        role: "user",
+        parts: [
+          {
+            functionResponse: {
+              name: msg.toolName || msg.toolCallId || "tool",
+              response: { output: msg.content },
+            },
+          },
+        ],
+      });
+      continue;
+    }
+
+    if (msg.role === "assistant" && msg.toolCalls && msg.toolCalls.length > 0) {
+      const parts: Array<Record<string, unknown>> = [];
+      if (msg.content.trim()) {
+        parts.push({ text: msg.content });
+      }
+      for (const tc of msg.toolCalls) {
+        parts.push({
+          functionCall: {
+            name: tc.name,
+            args: tc.arguments ?? {},
+          },
+        });
+      }
+      contents.push({ role: "model", parts });
+      continue;
+    }
+
     const role: "user" | "model" = msg.role === "assistant" ? "model" : "user";
     if (!msg.parts || msg.parts.length === 0) {
       contents.push({ role, parts: [{ text: msg.content }] });

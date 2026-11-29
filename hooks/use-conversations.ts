@@ -89,7 +89,12 @@ export function useConversations() {
   }, [cache]);
 
   const refreshConversations = useCallback(
-    async (options?: { onUnauthorized?: () => void; search?: string }) => {
+    async (options?: {
+      onUnauthorized?: () => void;
+      search?: string;
+      workspaceId?: string | null;
+      projectId?: string | null;
+    }) => {
       setLoadingConversations(true);
       setLegacyHistory(cache.getHistory());
       try {
@@ -97,9 +102,13 @@ export function useConversations() {
 
         const qs = new URLSearchParams({ limit: "40" });
         if (options?.search?.trim()) qs.set("search", options.search.trim());
+        if (options?.workspaceId) qs.set("workspaceId", options.workspaceId);
+        if (options?.projectId) qs.set("projectId", options.projectId);
+        const archQs = new URLSearchParams({ limit: "25", archivedOnly: "true" });
+        if (options?.projectId) archQs.set("projectId", options.projectId);
         const [activeRes, archivedRes] = await Promise.all([
           fetch(`/api/conversations?${qs.toString()}`),
-          fetch("/api/conversations?limit=25&archivedOnly=true"),
+          fetch(`/api/conversations?${archQs.toString()}`),
         ]);
 
         if (activeRes.status === 401) {
@@ -134,6 +143,8 @@ export function useConversations() {
       workflowMode: WorkflowMode;
       searchMode: SearchMode;
       selectedModel: string;
+      workspaceId?: string;
+      projectId?: string;
     }): Promise<ConversationRecord | null> => {
       try {
         const res = await fetch("/api/conversations", {

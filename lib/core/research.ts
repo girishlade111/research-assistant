@@ -448,6 +448,8 @@ export interface EditableResearchPlan {
 export interface ResearchPlanDraftRecord {
   id: string;
   ownerScope: string;
+  workspaceId?: string;
+  projectId?: string;
   conversationId?: string;
   parentPlanId?: string;
   title: string;

@@ -572,6 +572,18 @@ export function useChatSession(options: {
         regenerateFromMessageId?: string;
         branchId?: string;
         skipUserMessageAppend?: boolean;
+        workspaceId?: string;
+        projectId?: string;
+        selectedAttachmentIds?: string[];
+        selectedNoteIds?: string[];
+        selectedSourceIds?: string[];
+        selectedResearchIds?: string[];
+        knowledgeBaseIds?: string[];
+        selectedDocumentIds?: string[];
+        retrievalStrategy?: "keyword" | "semantic" | "hybrid" | "auto";
+        ragMode?: "knowledge_only" | "hybrid_chat" | "project_knowledge" | "document_compare" | "multi_document_synthesis";
+        useMemory?: boolean;
+        memoryScopeMode?: "all" | "personal" | "project" | "off";
         preset?: ResearchPresetId;
         planDraftId?: string;
         configOverrides?: Partial<ResearchRunConfig>;
@@ -615,6 +627,8 @@ export function useChatSession(options: {
           workflowMode: activeWorkflow,
           searchMode: mode,
           selectedModel,
+          ...(extraOptions?.workspaceId ? { workspaceId: extraOptions.workspaceId } : {}),
+          ...(extraOptions?.projectId ? { projectId: extraOptions.projectId } : {}),
         });
         targetConversationId = created?.id ?? null;
       }
@@ -661,6 +675,36 @@ export function useChatSession(options: {
               : { userMessageId }),
             assistantMessageId,
             ...(extraOptions?.branchId ? { branchId: extraOptions.branchId } : {}),
+            ...(extraOptions?.workspaceId ? { workspaceId: extraOptions.workspaceId } : {}),
+            ...(extraOptions?.projectId ? { projectId: extraOptions.projectId } : {}),
+            ...(extraOptions?.selectedAttachmentIds?.length
+              ? { selectedAttachmentIds: extraOptions.selectedAttachmentIds }
+              : {}),
+            ...(extraOptions?.selectedNoteIds?.length
+              ? { selectedNoteIds: extraOptions.selectedNoteIds }
+              : {}),
+            ...(extraOptions?.selectedSourceIds?.length
+              ? { selectedSourceIds: extraOptions.selectedSourceIds }
+              : {}),
+            ...(extraOptions?.selectedResearchIds?.length
+              ? { selectedResearchIds: extraOptions.selectedResearchIds }
+              : {}),
+            ...(extraOptions?.knowledgeBaseIds?.length
+              ? { knowledgeBaseIds: extraOptions.knowledgeBaseIds }
+              : {}),
+            ...(extraOptions?.selectedDocumentIds?.length
+              ? { selectedDocumentIds: extraOptions.selectedDocumentIds }
+              : {}),
+            ...(extraOptions?.retrievalStrategy
+              ? { retrievalStrategy: extraOptions.retrievalStrategy }
+              : {}),
+            ...(extraOptions?.ragMode ? { ragMode: extraOptions.ragMode } : {}),
+            ...(extraOptions?.useMemory !== undefined
+              ? { useMemory: extraOptions.useMemory }
+              : {}),
+            ...(extraOptions?.memoryScopeMode
+              ? { memoryScopeMode: extraOptions.memoryScopeMode }
+              : {}),
             ...(extraOptions?.preset ? { preset: extraOptions.preset } : {}),
             ...(extraOptions?.planDraftId ? { planDraftId: extraOptions.planDraftId } : {}),
             ...(extraOptions?.configOverrides ? { configOverrides: extraOptions.configOverrides } : {}),

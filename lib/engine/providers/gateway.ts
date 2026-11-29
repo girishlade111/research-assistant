@@ -241,6 +241,19 @@ const ADAPTERS: Record<ProviderId, AIProviderAdapter> = {
   custom_openai: new OpenAICompatAdapter("custom_openai"),
 };
 
+type ProviderExecuteOverrideFn = (params: {
+  providerId: ProviderId;
+  apiKeys: ApiKeys;
+  options: LLMRequestOptions;
+  onChunk?: StreamCallback;
+}) => Promise<LLMResponse>;
+
+let providerExecuteOverrideForTest: ProviderExecuteOverrideFn | null = null;
+
+export function setProviderExecuteOverrideForTest(fn: ProviderExecuteOverrideFn | null): void {
+  providerExecuteOverrideForTest = fn;
+}
+
 export class ProviderGateway {
   getAdapter(providerId: ProviderId): AIProviderAdapter {
     const adapter = ADAPTERS[providerId];
@@ -261,6 +274,9 @@ export class ProviderGateway {
     options: LLMRequestOptions;
     onChunk?: StreamCallback;
   }): Promise<LLMResponse> {
+    if (providerExecuteOverrideForTest) {
+      return providerExecuteOverrideForTest(params);
+    }
     const { providerId, apiKeys, options, onChunk } = params;
     const descriptor = PROVIDER_DESCRIPTORS[providerId];
     const cred = resolveProviderCredentialFromKeys(providerId, apiKeys);

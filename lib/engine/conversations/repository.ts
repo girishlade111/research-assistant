@@ -42,6 +42,8 @@ function mapConversationRow(row: Record<string, unknown>): ConversationRecord {
   return {
     id: String(row.id),
     ownerScope: String(row.owner_scope),
+    workspaceId: row.workspace_id ? String(row.workspace_id) : undefined,
+    projectId: row.project_id ? String(row.project_id) : undefined,
     title: String(row.title),
     workflowMode: String(row.workflow_mode) as WorkflowMode,
     searchMode: String(row.search_mode) as SearchMode,
@@ -155,6 +157,8 @@ export class SqliteConversationRepository implements ConversationRepository {
       systemInstruction?: string;
       generationSettings?: Partial<GenerationPreferences>;
       legacyRef?: string;
+      workspaceId?: string;
+      projectId?: string;
       createdAt?: string;
     }
   ): ConversationRecord {
@@ -162,6 +166,27 @@ export class SqliteConversationRepository implements ConversationRepository {
     const id = input.id || `conv_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
     const now = input.createdAt || new Date().toISOString();
     const title = input.title ? deriveTitleFromQuery(input.title) : "New conversation";
+
+    let resolvedWorkspaceId = input.workspaceId ?? null;
+    const resolvedProjectId = input.projectId ?? null;
+    if (resolvedProjectId) {
+      const pRow = this.db
+        .prepare("SELECT workspace_id, owner_scope FROM projects WHERE id = ? LIMIT 1")
+        .get(resolvedProjectId) as { workspace_id?: string; owner_scope?: string } | undefined;
+      if (!pRow) {
+        throw new ResearchError("Project not found", "invalid_request", { statusCode: 404 });
+      }
+      assertResourceOwnership(actor, { ownerScope: String(pRow.owner_scope ?? "") }, "project");
+      resolvedWorkspaceId = String(pRow.workspace_id);
+    } else if (resolvedWorkspaceId) {
+      const wRow = this.db
+        .prepare("SELECT owner_scope FROM workspaces WHERE id = ? LIMIT 1")
+        .get(resolvedWorkspaceId) as { owner_scope?: string } | undefined;
+      if (!wRow) {
+        throw new ResearchError("Workspace not found", "invalid_request", { statusCode: 404 });
+      }
+      assertResourceOwnership(actor, { ownerScope: String(wRow.owner_scope ?? "") }, "workspace");
+    }
 
     return this.withTx(() => {
       if (input.legacyRef) {
@@ -183,14 +208,16 @@ export class SqliteConversationRepository implements ConversationRepository {
       this.db
         .prepare(
           `INSERT INTO conversations (
-            id, owner_scope, title, workflow_mode, search_mode, selected_model,
+            id, owner_scope, workspace_id, project_id, title, workflow_mode, search_mode, selected_model,
             archived, legacy_ref, system_instruction, generation_settings_json, active_branch_id,
             last_message_at, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 'main', NULL, ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, 'main', NULL, ?, ?)`
         )
         .run(
           id,
           actor.ownerScope,
+          resolvedWorkspaceId,
+          resolvedProjectId,
           title,
           input.workflowMode ?? "chat",
           input.searchMode ?? "pro",
@@ -205,6 +232,8 @@ export class SqliteConversationRepository implements ConversationRepository {
       return {
         id,
         ownerScope: actor.ownerScope,
+        ...(resolvedWorkspaceId ? { workspaceId: resolvedWorkspaceId } : {}),
+        ...(resolvedProjectId ? { projectId: resolvedProjectId } : {}),
         title,
         workflowMode: input.workflowMode ?? "chat",
         searchMode: input.searchMode ?? "pro",
@@ -238,6 +267,9 @@ export class SqliteConversationRepository implements ConversationRepository {
       includeArchived?: boolean;
       archivedOnly?: boolean;
       search?: string;
+      workspaceId?: string;
+      projectId?: string;
+      standaloneOnly?: boolean;
     }
   ): PaginatedResult<ConversationSummary> {
     assertPermission(actor, "conversations:read");
@@ -279,6 +311,16 @@ export class SqliteConversationRepository implements ConversationRepository {
       conditions.push("c.archived = 1");
     } else if (!options?.includeArchived) {
       conditions.push("c.archived = 0");
+    }
+    if (options?.projectId) {
+      conditions.push("c.project_id = ?");
+      params.push(options.projectId);
+    } else if (options?.standaloneOnly) {
+      conditions.push("c.project_id IS NULL");
+    }
+    if (options?.workspaceId) {
+      conditions.push("c.workspace_id = ?");
+      params.push(options.workspaceId);
     }
     if (options?.search?.trim()) {
       conditions.push(
@@ -347,14 +389,34 @@ export class SqliteConversationRepository implements ConversationRepository {
         | "generationSettings"
         | "activeBranchId"
       >
-    >
+    > & {
+      workspaceId?: string | null;
+      projectId?: string | null;
+    }
   ): ConversationRecord | null {
     assertPermission(actor, "conversations:write");
     const current = this.requireOwnedConversation(actor, conversationId);
     const now = new Date().toISOString();
 
+    let nextWorkspaceId =
+      patch.workspaceId !== undefined ? patch.workspaceId : current.workspaceId;
+    const nextProjectId =
+      patch.projectId !== undefined ? patch.projectId : current.projectId;
+    if (patch.projectId) {
+      const pRow = this.db
+        .prepare("SELECT workspace_id, owner_scope FROM projects WHERE id = ? LIMIT 1")
+        .get(patch.projectId) as { workspace_id?: string; owner_scope?: string } | undefined;
+      if (!pRow) {
+        throw new ResearchError("Project not found", "invalid_request", { statusCode: 404 });
+      }
+      assertResourceOwnership(actor, { ownerScope: String(pRow.owner_scope ?? "") }, "project");
+      nextWorkspaceId = String(pRow.workspace_id);
+    }
+
     const next: ConversationRecord = {
       ...current,
+      workspaceId: nextWorkspaceId ?? undefined,
+      projectId: nextProjectId ?? undefined,
       title: patch.title !== undefined ? deriveTitleFromQuery(patch.title) : current.title,
       archived: patch.archived !== undefined ? patch.archived : current.archived,
       workflowMode: patch.workflowMode ?? current.workflowMode,
@@ -375,13 +437,15 @@ export class SqliteConversationRepository implements ConversationRepository {
     this.db
       .prepare(
         `UPDATE conversations
-         SET title = ?, archived = ?, workflow_mode = ?, search_mode = ?, selected_model = ?,
+         SET title = ?, archived = ?, workspace_id = ?, project_id = ?, workflow_mode = ?, search_mode = ?, selected_model = ?,
              system_instruction = ?, generation_settings_json = ?, active_branch_id = ?, updated_at = ?
          WHERE id = ? AND owner_scope = ?`
       )
       .run(
         next.title,
         next.archived ? 1 : 0,
+        next.workspaceId ?? null,
+        next.projectId ?? null,
         next.workflowMode,
         next.searchMode,
         next.selectedModel,
@@ -588,6 +652,16 @@ export class SqliteConversationRepository implements ConversationRepository {
         )
         .run(nextTitle, branchId, now, now, conversationId, actor.ownerScope);
 
+      try {
+        this.db
+          .prepare(
+            "UPDATE conversation_summaries SET stale = 1, updated_at = ? WHERE conversation_id = ? AND branch_id = ?"
+          )
+          .run(now, conversationId, branchId);
+      } catch {
+        // Pre-v7 schemas without conversation_summaries ignore cleanly
+      }
+
       return {
         id,
         conversationId,
@@ -702,6 +776,16 @@ export class SqliteConversationRepository implements ConversationRepository {
         )
         .run(branchId, now, conversationId, actor.ownerScope);
 
+      try {
+        this.db
+          .prepare(
+            "UPDATE conversation_summaries SET stale = 1, updated_at = ? WHERE conversation_id = ?"
+          )
+          .run(now, conversationId);
+      } catch {
+        // ignore if pre-v7
+      }
+
       const editedRow = this.db
         .prepare("SELECT * FROM conversation_messages WHERE id = ?")
         .get(newId)!;
@@ -763,6 +847,16 @@ export class SqliteConversationRepository implements ConversationRepository {
           "UPDATE conversations SET active_branch_id = ?, updated_at = ? WHERE id = ? AND owner_scope = ?"
         )
         .run(branchId, now, conversationId, actor.ownerScope);
+
+      try {
+        this.db
+          .prepare(
+            "UPDATE conversation_summaries SET stale = 1, updated_at = ? WHERE conversation_id = ?"
+          )
+          .run(now, conversationId);
+      } catch {
+        // ignore if pre-v7
+      }
 
       return {
         branchId,
@@ -855,6 +949,16 @@ export class SqliteConversationRepository implements ConversationRepository {
           "UPDATE conversations SET active_branch_id = ?, updated_at = ? WHERE id = ? AND owner_scope = ?"
         )
         .run(branchId, now, conversationId, actor.ownerScope);
+
+      try {
+        this.db
+          .prepare(
+            "UPDATE conversation_summaries SET stale = 1, updated_at = ? WHERE conversation_id = ?"
+          )
+          .run(now, conversationId);
+      } catch {
+        // ignore if pre-v7
+      }
 
       return this.listMessages(actor, conversationId, { limit: 200 }).items;
     });

@@ -9,9 +9,9 @@ const OPENAPI_SPEC = {
   openapi: "3.1.0",
   info: {
     title: "ResAgent HTTP API",
-    version: "0.4.0-phase3",
+    version: "0.6.0-phase5",
     description:
-      "Implemented ResAgent API surface covering operator auth, health, capabilities, BYOK AI providers, dynamic model catalog, prompts, attachments, usage tracking, branching conversations, research intake, interactive plan governance, task graphs, workspace inspection, versioning, and multi-format exports.",
+      "Implemented ResAgent API surface covering operator auth, health, capabilities, workspaces, projects, knowledge bases, document ingestion/chunking/search/RAG analysis, persistent AI memory & conversation branch summaries, BYOK AI providers, dynamic model catalog, prompts, attachments, usage tracking, branching conversations, and deep research.",
   },
   paths: {
     "/api/health": {
@@ -163,6 +163,115 @@ const OPENAPI_SPEC = {
     },
     "/api/research/{id}/sources": {
       get: { summary: "Fetch retrieved research sources", responses: { "200": { description: "Sources list" } } },
+    },
+    "/api/workspaces": {
+      get: { summary: "List owned workspaces (ensures default personal workspace)", responses: { "200": { description: "Workspaces list" } } },
+      post: { summary: "Create a new workspace", responses: { "201": { description: "Created workspace" } } },
+    },
+    "/api/workspaces/{workspaceId}": {
+      get: { summary: "Get workspace details, project count, and activity", responses: { "200": { description: "Workspace detail" } } },
+      patch: { summary: "Update, favorite, set default, archive, or restore workspace", responses: { "200": { description: "Updated workspace" } } },
+      delete: { summary: "Safely delete workspace while detaching historical runs/conversations", responses: { "200": { description: "Deleted" } } },
+    },
+    "/api/projects": {
+      get: { summary: "List owned projects filtered by workspace, status, tags, or search", responses: { "200": { description: "Projects list" } } },
+      post: { summary: "Create project (optionally from built-in or custom template)", responses: { "201": { description: "Created project" } } },
+    },
+    "/api/projects/templates": {
+      get: { summary: "List built-in and custom project templates", responses: { "200": { description: "Templates list" } } },
+      post: { summary: "Create custom project template", responses: { "201": { description: "Created template" } } },
+    },
+    "/api/projects/import": {
+      post: { summary: "Validate and safely import resagent-project-v1 JSON bundle", responses: { "201": { description: "Imported project" } } },
+    },
+    "/api/projects/{projectId}": {
+      get: { summary: "Get project dashboard stats, instructions, settings inheritance, and activity", responses: { "200": { description: "Project detail" } } },
+      patch: { summary: "Update project metadata, instructions, settings, archive status, or workspace", responses: { "200": { description: "Updated project" } } },
+      delete: { summary: "Safely delete project without erasing unowned or active data", responses: { "200": { description: "Deleted" } } },
+    },
+    "/api/projects/{projectId}/duplicate": {
+      post: { summary: "Selectively duplicate project structure, notes, and sources", responses: { "201": { description: "Duplicated project" } } },
+    },
+    "/api/projects/{projectId}/folders": {
+      get: { summary: "List nested project folders", responses: { "200": { description: "Folders list" } } },
+      post: { summary: "Create project folder", responses: { "201": { description: "Created folder" } } },
+      patch: { summary: "Rename or move folder (with cycle detection)", responses: { "200": { description: "Updated folder" } } },
+      delete: { summary: "Delete project folder", responses: { "200": { description: "Deleted" } } },
+    },
+    "/api/projects/{projectId}/files": {
+      get: { summary: "List project-linked files", responses: { "200": { description: "Files list" } } },
+      post: { summary: "Associate uploaded attachment with project", responses: { "201": { description: "Attached file ref" } } },
+      patch: { summary: "Rename or move project file reference", responses: { "200": { description: "Updated file ref" } } },
+      delete: { summary: "Remove project file reference safely", responses: { "200": { description: "Removed" } } },
+    },
+    "/api/projects/{projectId}/notes": {
+      get: { summary: "List project Markdown notes", responses: { "200": { description: "Notes list" } } },
+      post: { summary: "Create or duplicate project note", responses: { "201": { description: "Note record" } } },
+      patch: { summary: "Update note content, folder, or pin/favorite state", responses: { "200": { description: "Updated note" } } },
+      delete: { summary: "Delete project note", responses: { "200": { description: "Deleted" } } },
+    },
+    "/api/projects/{projectId}/sources": {
+      get: { summary: "List project saved source library", responses: { "200": { description: "Saved sources" } } },
+      post: { summary: "Save SSRF-validated source reference to project", responses: { "201": { description: "Saved source" } } },
+      patch: { summary: "Annotate, tag, move, or bookmark saved source", responses: { "200": { description: "Updated source" } } },
+      delete: { summary: "Remove saved source from project", responses: { "200": { description: "Deleted" } } },
+    },
+    "/api/projects/{projectId}/collections": {
+      get: { summary: "List project collections or items in a collection", responses: { "200": { description: "Collections or items" } } },
+      post: { summary: "Create collection or add project-scoped item", responses: { "201": { description: "Created collection or item" } } },
+      delete: { summary: "Remove collection or collection item", responses: { "200": { description: "Deleted" } } },
+    },
+    "/api/projects/{projectId}/conversations": {
+      get: { summary: "List project conversations", responses: { "200": { description: "Project conversations" } } },
+      post: { summary: "Associate or detach conversation from project", responses: { "200": { description: "Updated association" } } },
+    },
+    "/api/projects/{projectId}/search": {
+      get: { summary: "Search authorized project resources grouped by type", responses: { "200": { description: "Grouped search hits" } } },
+    },
+    "/api/projects/{projectId}/export": {
+      get: { summary: "Export credential-free project bundle JSON", responses: { "200": { description: "Project export JSON" } } },
+    },
+    "/api/knowledge": {
+      get: { summary: "List personal, workspace, and project knowledge bases and embedding models", responses: { "200": { description: "Knowledge bases list" } } },
+      post: { summary: "Create knowledge base", responses: { "201": { description: "Created knowledge base" } } },
+    },
+    "/api/knowledge/{kbId}": {
+      get: { summary: "Get knowledge base details, stats, documents, jobs, and activity", responses: { "200": { description: "Knowledge base snapshot" } } },
+      patch: { summary: "Update, archive, restore, duplicate, or reindex knowledge base", responses: { "200": { description: "Updated knowledge base" } } },
+      delete: { summary: "Safely delete knowledge base and derived indexes", responses: { "200": { description: "Deleted" } } },
+    },
+    "/api/knowledge/{kbId}/documents": {
+      get: { summary: "List knowledge base documents and indexing statuses", responses: { "200": { description: "Documents list" } } },
+      post: { summary: "Ingest upload, attachment, project file, note, saved source, report, evidence, pasted text, or SSRF-checked URL", responses: { "201": { description: "Ingested document" } } },
+      patch: { summary: "Rename, archive, restore, re-index, or generate embeddings for document", responses: { "200": { description: "Updated document" } } },
+      delete: { summary: "Remove document and derived chunks/embeddings cleanly", responses: { "200": { description: "Deleted" } } },
+    },
+    "/api/knowledge/{kbId}/documents/{docId}/chunks": {
+      get: { summary: "Inspect canonical document preview, revisions, and chunks with offsets", responses: { "200": { description: "Document chunks" } } },
+    },
+    "/api/knowledge/search": {
+      post: { summary: "Execute keyword, semantic, or RRF hybrid retrieval with transparency trace", responses: { "200": { description: "Search hits and retrieval trace" } } },
+    },
+    "/api/knowledge/analyze": {
+      post: { summary: "Run grounded knowledge analysis operation across selected documents", responses: { "200": { description: "Analysis result with validated citations" } } },
+    },
+    "/api/memory": {
+      get: { summary: "List, search, or export authorized persistent AI memory records", responses: { "200": { description: "Memory records and preferences" } } },
+      post: { summary: "Create memory, submit suggestion, accept/reject review, or clear scope", responses: { "201": { description: "Created or updated memory" } } },
+    },
+    "/api/memory/{memoryId}": {
+      get: { summary: "Get memory record", responses: { "200": { description: "Memory record" } } },
+      patch: { summary: "Update memory content, category, pin, or retention", responses: { "200": { description: "Updated memory" } } },
+      delete: { summary: "Delete memory record and invalidate derived embeddings", responses: { "200": { description: "Deleted" } } },
+    },
+    "/api/memory/preferences": {
+      get: { summary: "Get actor memory controls & retention preferences", responses: { "200": { description: "Memory preferences" } } },
+      put: { summary: "Update memory controls, project memory isolation, and retention", responses: { "200": { description: "Updated memory preferences" } } },
+    },
+    "/api/conversations/{id}/summary": {
+      get: { summary: "Get branch-isolated conversation summary", responses: { "200": { description: "Conversation summary" } } },
+      post: { summary: "Generate or update branch-isolated conversation summary", responses: { "200": { description: "Saved summary" } } },
+      delete: { summary: "Delete conversation branch summary", responses: { "200": { description: "Deleted" } } },
     },
   },
 } as const;

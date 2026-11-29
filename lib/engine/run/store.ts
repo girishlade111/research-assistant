@@ -43,6 +43,8 @@ export interface ResearchRepository extends DailyCapChecker {
       search?: string;
       bookmarkedOnly?: boolean;
       includeArchived?: boolean;
+      workspaceId?: string;
+      projectId?: string;
     }
   ): { runs: ResearchRunRecord[]; nextCursor: string | null };
   updateRunState(
@@ -123,6 +125,8 @@ function mapRunRow(row: Record<string, unknown>): ResearchRunRecord {
   return {
     id: String(row.id),
     sessionId: String(row.session_id),
+    workspaceId: row.workspace_id ? String(row.workspace_id) : undefined,
+    projectId: row.project_id ? String(row.project_id) : undefined,
     conversationId: row.conversation_id ? String(row.conversation_id) : undefined,
     idempotencyKey: row.idempotency_key ? String(row.idempotency_key) : undefined,
     title: row.title ? String(row.title) : undefined,
@@ -196,16 +200,18 @@ export class SqliteResearchRepository implements ResearchRepository {
     this.db
       .prepare(
         `INSERT INTO research_runs (
-          id, session_id, conversation_id, idempotency_key, title, query, workflow_mode, mode,
+          id, session_id, workspace_id, project_id, conversation_id, idempotency_key, title, query, workflow_mode, mode,
           preset, plan_draft_id, approved_plan_version, parent_research_id, config_snapshot_json,
           termination_reason, selected_model, web_search_enabled, state, worker_id, lease_expires_at,
           cancel_requested, pause_requested, bookmarked, archived,
           error_code, error_message, partial_reason, created_at, updated_at, completed_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         run.id,
         run.sessionId,
+        run.workspaceId ?? null,
+        run.projectId ?? null,
         run.conversationId ?? null,
         run.idempotencyKey ?? null,
         run.title ?? null,
@@ -268,6 +274,8 @@ export class SqliteResearchRepository implements ResearchRepository {
       search?: string;
       bookmarkedOnly?: boolean;
       includeArchived?: boolean;
+      workspaceId?: string;
+      projectId?: string;
     }
   ): { runs: ResearchRunRecord[]; nextCursor: string | null } {
     const safeLimit = Math.max(1, Math.min(100, options?.limit ?? 30));
@@ -306,6 +314,14 @@ export class SqliteResearchRepository implements ResearchRepository {
     if (options?.status) {
       clauses.push("state = ?");
       params.push(options.status);
+    }
+    if (options?.workspaceId) {
+      clauses.push("workspace_id = ?");
+      params.push(options.workspaceId);
+    }
+    if (options?.projectId) {
+      clauses.push("project_id = ?");
+      params.push(options.projectId);
     }
     if (options?.search?.trim()) {
       clauses.push("(LOWER(query) LIKE ? OR LOWER(COALESCE(title, '')) LIKE ?)");

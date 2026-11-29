@@ -4,6 +4,14 @@ import { buildConfigForPreset, type EditableResearchPlan, type ResearchRunConfig
 import { getEngineEnvConfig } from "@/lib/engine/config";
 import { clampConfigToServerPolicy } from "@/lib/engine/research/intake";
 import { getResearchPlanRepository } from "@/lib/engine/research/plans-repository";
+import { resolveProjectAiContext } from "@/lib/engine/projects/context";
+import { assembleKnowledgeContext, validateKnowledgeCitationsInText } from "@/lib/engine/knowledge/rag";
+import { SqliteConversationSummaryRepository } from "@/lib/engine/memory/repository";
+import {
+  extractOptInMemorySuggestion,
+  formatMemoryContextBlock,
+  retrieveRelevantMemories,
+} from "@/lib/engine/memory/service";
 import { getConversationRepository } from "@/lib/engine/conversations/repository";
 import { checkProvidersConfig } from "@/lib/engine/providers";
 import { getProviderConfigRepository } from "@/lib/engine/providers/repository";
@@ -13,6 +21,10 @@ import { getResearchRepository } from "@/lib/engine/run/store";
 import { getSettingsRepository } from "@/lib/engine/settings/repository";
 import { getUsageRepository } from "@/lib/engine/usage/repository";
 import { defaultToolRegistry } from "@/lib/engine/tools/registry";
+import { AgentRunner } from "@/lib/engine/agents/runner";
+import { SqliteAgentRepository } from "@/lib/engine/agents/repository";
+import { toResponseSections } from "@/lib/engine/response-normalizer";
+import type { ResearchResult } from "@/lib/engine/types";
 import {
   authenticateRequest,
   attachSessionCookie,
@@ -76,6 +88,22 @@ export async function POST(req: Request) {
       assistantMessageId,
       regenerateFromMessageId,
       branchId: requestedBranchId,
+      workspaceId: requestedWorkspaceId,
+      projectId: requestedProjectId,
+      selectedAttachmentIds,
+      selectedNoteIds,
+      selectedSourceIds,
+      selectedResearchIds,
+      knowledgeBaseIds,
+      selectedDocumentIds,
+      retrievalStrategy,
+      ragMode,
+      useMemory,
+      memoryScopeMode,
+      agentId,
+      skillIds,
+      skillInputs,
+      useAgentRuntime,
       preset,
       planDraftId,
       configOverrides,
@@ -122,15 +150,135 @@ export async function POST(req: Request) {
       );
     }
 
-    // Settings hierarchy: global defaults -> conversation settings -> per-request overrides
+    const effectiveWorkspaceId = requestedWorkspaceId ?? ownedConv?.workspaceId;
+    const effectiveProjectId = requestedProjectId ?? ownedConv?.projectId;
+    const projectCtx =
+      effectiveProjectId || effectiveWorkspaceId
+        ? resolveProjectAiContext({
+            actor,
+            settings: globalSettings,
+            selection: {
+              workspaceId: effectiveWorkspaceId,
+              projectId: effectiveProjectId,
+              conversationId,
+              selectedAttachmentIds,
+              selectedNoteIds,
+              selectedSourceIds,
+              selectedResearchIds,
+            },
+            requestOverrides: {
+              model,
+              preset,
+              conversationSystemInstruction: ownedConv?.systemInstruction,
+            },
+          })
+        : null;
+
+    const effectiveKbIds =
+      knowledgeBaseIds && knowledgeBaseIds.length > 0
+        ? knowledgeBaseIds
+        : projectCtx?.project?.settings.knowledge?.defaultKnowledgeBaseIds ?? [];
+
+    const knowledgeCtx =
+      effectiveKbIds.length > 0 ||
+      ragMode === "knowledge_only" ||
+      (selectedDocumentIds && selectedDocumentIds.length > 0)
+        ? await assembleKnowledgeContext({
+            actor,
+            query,
+            kbIds: effectiveKbIds.length > 0 ? effectiveKbIds : undefined,
+            workspaceId: effectiveWorkspaceId,
+            projectId: effectiveProjectId,
+            documentIds: selectedDocumentIds,
+            strategy:
+              retrievalStrategy ??
+              projectCtx?.project?.settings.knowledge?.defaultRetrievalStrategy ??
+              "auto",
+            ragMode: ragMode ?? (effectiveProjectId ? "project_knowledge" : "hybrid_chat"),
+            topK: 8,
+            maxTokenBudget: 6000,
+            conversationId,
+            signal: req.signal,
+          })
+        : null;
+
+    const memoryResult =
+      useMemory !== false && memoryScopeMode !== "off"
+        ? retrieveRelevantMemories({
+            actor,
+            query,
+            workspaceId: effectiveWorkspaceId,
+            projectId: effectiveProjectId,
+            mode: memoryScopeMode,
+          })
+        : null;
+    const memoryBlock = memoryResult ? formatMemoryContextBlock(memoryResult) : "";
+
+    let branchSummaryBlock = "";
+    if (conversationId && ownedConv) {
+      try {
+        const sum = new SqliteConversationSummaryRepository().getSummary(
+          actor,
+          conversationId,
+          requestedBranchId ?? ownedConv.activeBranchId ?? "main"
+        );
+        if (sum && !sum.stale && sum.summaryMarkdown.trim()) {
+          branchSummaryBlock = `[CONVERSATION_BRANCH_SUMMARY rev=${sum.revision}]\n${sum.summaryMarkdown}\n[/CONVERSATION_BRANCH_SUMMARY]`;
+        }
+      } catch {
+        // Non-fatal if summary unavailable
+      }
+    }
+
+    // Opt-in deterministic suggestion only from user's direct query text (never untrusted documents)
+    try {
+      extractOptInMemorySuggestion({
+        actor,
+        userMessage: query,
+        workspaceId: effectiveWorkspaceId,
+        projectId: effectiveProjectId,
+        conversationId,
+      });
+    } catch {
+      // Non-fatal
+    }
+
+    const effectiveWebSearchEnabled =
+      ragMode === "knowledge_only" ? false : webSearchEnabled;
+
+    const effectiveFiles = projectCtx
+      ? [...files, ...projectCtx.untrustedProjectFiles]
+      : files;
+    const effectiveModel =
+      model !== "auto" ? model : projectCtx?.effectiveSettings.model ?? model;
+    const effectiveRouting =
+      routingStrategy ?? projectCtx?.effectiveSettings.routingStrategy ?? globalSettings.generation.routingStrategy;
+
+    // Settings hierarchy: workspace/project defaults -> global defaults -> conversation settings -> per-request overrides
     const mergedGeneration = {
       ...globalSettings.generation,
+      ...(projectCtx
+        ? {
+            temperature: projectCtx.effectiveSettings.temperature,
+            maxOutputTokens: projectCtx.effectiveSettings.maxOutputTokens,
+            reasoningEffort: projectCtx.effectiveSettings.reasoningEffort,
+            responseLength: projectCtx.effectiveSettings.responseLength,
+            responseLanguage: projectCtx.effectiveSettings.responseLanguage,
+            responseStyle: projectCtx.effectiveSettings.responseStyle,
+          }
+        : {}),
       ...(ownedConv?.generationSettings ?? {}),
       ...(requestGenOverrides ?? {}),
     };
     const combinedInstruction = [
-      globalSettings.generation.systemInstruction,
-      ownedConv?.systemInstruction,
+      projectCtx?.privilegedInstructionBlock,
+      knowledgeCtx?.systemGuidance,
+      memoryBlock || undefined,
+      branchSummaryBlock || undefined,
+      knowledgeCtx?.contextText || undefined,
+      projectCtx?.untrustedResourceContextText,
+      !projectCtx ? globalSettings.generation.systemInstruction : undefined,
+      !projectCtx ? ownedConv?.systemInstruction : undefined,
       requestSystemInstruction,
     ]
       .filter((s): s is string => Boolean(s && s.trim()))
@@ -258,20 +406,27 @@ export async function POST(req: Request) {
 
       const { run, reused, promise } = enqueueResearchJob({
         sessionId: access.sessionId,
+        workspaceId: projectCtx?.workspace?.id ?? effectiveWorkspaceId,
+        projectId: projectCtx?.project?.id ?? effectiveProjectId,
         conversationId,
         idempotencyKey,
         query,
         workflowMode,
         mode: researchConfig?.searchMode ?? mode,
-        preset: researchConfig?.preset ?? preset,
+        preset: researchConfig?.preset ?? preset ?? projectCtx?.effectiveSettings.preset,
         planDraftId,
         approvedPlanVersion,
         approvedPlan,
         researchConfig,
-        selectedModel: model,
+        selectedModel: effectiveModel,
         webSearchEnabled:
-          researchConfig?.sourceMode === "documents" ? false : webSearchEnabled,
-        files,
+          ragMode === "knowledge_only" || researchConfig?.sourceMode === "documents"
+            ? false
+            : webSearchEnabled,
+        knowledgeBaseIds: effectiveKbIds.length > 0 ? effectiveKbIds : undefined,
+        selectedDocumentIds,
+        retrievalStrategy,
+        files: effectiveFiles,
         apiKeys,
         repository: repo,
       });
@@ -310,6 +465,11 @@ export async function POST(req: Request) {
               metadata: {
                 steps: result.metadata.steps,
                 fullResult: result,
+                ...(agentId ? { agentId } : {}),
+                ...(resolvedAgentVersion ? { agentVersion: resolvedAgentVersion } : {}),
+                ...(resolvedAgentName ? { agentName: resolvedAgentName } : {}),
+                ...(resolvedExecutionId ? { executionId: resolvedExecutionId } : {}),
+                ...(skillIds?.length ? { skillIds } : {}),
               },
             });
             try {
@@ -409,44 +569,210 @@ export async function POST(req: Request) {
         }
         try {
           const toolDeclarations = defaultToolRegistry.listDeclarations(actor);
-          const result = await runSingleAgent({
-            sessionId: access.sessionId,
-            query,
-            workflowMode,
-            mode,
-            selectedModel: model,
-            routingStrategy: routingStrategy ?? mergedGeneration.routingStrategy,
-            systemInstruction: combinedInstruction || undefined,
-            generationSettings: mergedGeneration,
-            tools: toolDeclarations.length > 0 ? toolDeclarations : undefined,
-            webSearchEnabled,
-            files,
-            conversationHistory,
-            apiKeys,
-            signal: req.signal,
-            onStatus: (message) => sendSSE("status", { message }),
-            onStep: (step) => sendSSE("step", step),
-            onToken: (text) => {
-              if (text) streamedSoFar += text;
-              sendSSE("token", { text });
-            },
-            onWorkflowMode: (evt) => sendSSE("workflow_mode", evt),
-            onEvent: (type, payload) => {
-              if (
-                type === "research_created" ||
-                type === "generation_started" ||
-                type === "context_warning" ||
-                type === "model_fallback" ||
-                type === "tool_call" ||
-                type === "tool_result" ||
-                type === "usage" ||
-                type === "reasoning_status"
-              ) {
-                sendSSE(type, payload);
-              }
-            },
-          });
+          const shouldUseAgentRunner =
+            workflowMode === "chat" &&
+            Boolean(agentId || useAgentRuntime || (skillIds && skillIds.length > 0));
+
+          let result: ResearchResult;
+          let resolvedAgentName: string | undefined;
+          let resolvedAgentVersion: number | undefined;
+          let resolvedExecutionId: string | undefined;
+
+          if (shouldUseAgentRunner) {
+            const targetAgentId = agentId || "builtin_general_assistant";
+            const agentDef = new SqliteAgentRepository().requireAgent(actor, targetAgentId);
+            resolvedAgentName = agentDef.name;
+            resolvedAgentVersion = agentDef.activeVersion;
+            sendSSE("status", { message: `Running ${agentDef.name}...` });
+            const runner = new AgentRunner();
+            const exec = await runner.run({
+              actor,
+              agentId: targetAgentId,
+              prompt: query,
+              apiKeys,
+              conversationId,
+              workspaceId: effectiveWorkspaceId,
+              projectId: effectiveProjectId,
+              kbIds: effectiveKbIds,
+              skillIds,
+              skillInputs,
+              conversationHistory,
+              modelOverride: effectiveModel !== "auto" ? effectiveModel : undefined,
+              signal: req.signal,
+            });
+            resolvedExecutionId = exec.id;
+            const steps = new SqliteAgentRepository().getAgentStats(actor, targetAgentId)
+              ? [
+                  {
+                    id: "understand" as const,
+                    title: `Agent: ${agentDef.name} (v${agentDef.activeVersion})`,
+                    detail:
+                      exec.status === "WAITING_FOR_APPROVAL"
+                        ? exec.activeStep || "Waiting for tool approval"
+                        : `${exec.completedSteps} step(s), ${exec.usage.toolCalls} tool call(s)`,
+                    status:
+                      exec.status === "FAILED"
+                        ? ("error" as const)
+                        : ("done" as const),
+                  },
+                ]
+              : [];
+            const outputMarkdown =
+              exec.status === "WAITING_FOR_APPROVAL"
+                ? `Execution paused awaiting explicit approval (${exec.activeStep ?? "pending tool call"}). Execution ID: \`${exec.id}\`.`
+                : exec.outputText || exec.errorMessage || `Execution ended with status ${exec.status}.`;
+            if (outputMarkdown) {
+              streamedSoFar = outputMarkdown;
+              sendSSE("token", { text: outputMarkdown });
+            }
+            const builtSections = toResponseSections({
+              overview: outputMarkdown,
+              keyInsights: [],
+              details: "",
+              comparison: "",
+              expertInsights: [],
+              conclusion: "",
+              sources: [],
+              references: [],
+              metadata: {
+                model: exec.modelUsed || effectiveModel,
+                provider: exec.providerUsed || "auto",
+                searchProvider: "none",
+                intent: "general",
+                workflowMode: "chat",
+                tokensUsed: exec.usage.totalTokens,
+                durationMs: exec.usage.elapsedMs,
+              },
+            });
+            void builtSections;
+            result = {
+              overview: outputMarkdown,
+              keyInsights: [],
+              details: "",
+              comparison: "",
+              expertInsights: [],
+              conclusion: "",
+              sources: (exec.citations ?? []).map((c, idx) => ({
+                id: `kcit_${idx}`,
+                citationKey: c.label,
+                title: c.sourceTitle,
+                snippet: "",
+                url: c.url ?? "",
+                domain: "",
+              })),
+              references: [],
+              metadata: {
+                status:
+                  exec.status === "COMPLETED"
+                    ? "COMPLETED"
+                    : exec.status === "CANCELLED"
+                      ? "CANCELLED"
+                      : exec.status === "FAILED"
+                        ? "FAILED"
+                        : "PARTIAL",
+                model: exec.modelUsed || effectiveModel,
+                requestedModel: model,
+                provider: exec.providerUsed || "auto",
+                searchProvider: "none",
+                intent: "general",
+                workflowMode: "chat",
+                tokensUsed: exec.usage.totalTokens,
+                inputTokens: exec.usage.inputTokens,
+                outputTokens: exec.usage.outputTokens,
+                reasoningTokens: exec.usage.reasoningTokens,
+                actualCostUsd: exec.usage.knownCostUsd,
+                durationMs: exec.usage.elapsedMs,
+                steps,
+                agentId: agentDef.id,
+                agentVersion: agentDef.activeVersion,
+                agentName: agentDef.name,
+                executionId: exec.id,
+                skillIds,
+                toolInvocationsCount: exec.usage.toolCalls,
+              },
+            };
+          } else {
+            result = await runSingleAgent({
+              sessionId: access.sessionId,
+              query,
+              workflowMode,
+              mode,
+              selectedModel: effectiveModel,
+              routingStrategy: effectiveRouting,
+              systemInstruction: combinedInstruction || undefined,
+              generationSettings: mergedGeneration,
+              tools: toolDeclarations.length > 0 ? toolDeclarations : undefined,
+              webSearchEnabled: effectiveWebSearchEnabled,
+              files: effectiveFiles,
+              conversationHistory,
+              apiKeys,
+              signal: req.signal,
+              onStatus: (message) => sendSSE("status", { message }),
+              onStep: (step) => sendSSE("step", step),
+              onToken: (text) => {
+                if (text) streamedSoFar += text;
+                sendSSE("token", { text });
+              },
+              onWorkflowMode: (evt) => sendSSE("workflow_mode", evt),
+              onEvent: (type, payload) => {
+                if (
+                  type === "research_created" ||
+                  type === "generation_started" ||
+                  type === "context_warning" ||
+                  type === "model_fallback" ||
+                  type === "tool_call" ||
+                  type === "tool_result" ||
+                  type === "usage" ||
+                  type === "reasoning_status"
+                ) {
+                  sendSSE(type, payload);
+                }
+              },
+            });
+          }
           finalized = true;
+
+          if (knowledgeCtx) {
+            const citCheck = validateKnowledgeCitationsInText(
+              result.overview,
+              knowledgeCtx.citations
+            );
+            for (const bad of citCheck.invalidLabels) {
+              result.overview = result.overview.replace(
+                new RegExp(`\\[${bad}\\]`, "g"),
+                "[unverified-ref]"
+              );
+            }
+            result.metadata.knowledgeRetrieval = {
+              traceId: knowledgeCtx.trace.traceId,
+              actualStrategy: knowledgeCtx.trace.actualStrategy,
+              kbIdsSearched: knowledgeCtx.trace.kbIdsSearched,
+              selectedChunkCount: knowledgeCtx.trace.selectedChunkCount,
+              citations: knowledgeCtx.citations.map((c) => ({
+                citationId: c.citationId,
+                label: c.label,
+                kbId: c.kbId,
+                documentId: c.documentId,
+                revision: c.revision,
+                chunkId: c.chunkId,
+                sourceTitle: c.sourceTitle,
+                sourceUrl: c.sourceUrl,
+                pageNumber: c.pageNumber,
+                sectionPath: c.sectionPath,
+                quote: c.quote,
+              })),
+            };
+          }
+          if (memoryResult) {
+            result.metadata.memoryContext = {
+              foundCount: memoryResult.foundCount,
+              includedCount: memoryResult.includedCount,
+              memoryEnabled: memoryResult.memoryEnabled,
+              ...(memoryResult.conflictWarnings.length > 0
+                ? { conflictWarnings: memoryResult.conflictWarnings }
+                : {}),
+            };
+          }
 
           if (conversationId && convRepo && persistedAssistantMsgId) {
             convRepo.updateMessage(actor, conversationId, persistedAssistantMsgId, {
@@ -471,6 +797,11 @@ export async function POST(req: Request) {
               metadata: {
                 steps: result.metadata.steps,
                 fullResult: result,
+                ...(agentId ? { agentId } : {}),
+                ...(resolvedAgentVersion ? { agentVersion: resolvedAgentVersion } : {}),
+                ...(resolvedAgentName ? { agentName: resolvedAgentName } : {}),
+                ...(resolvedExecutionId ? { executionId: resolvedExecutionId } : {}),
+                ...(skillIds?.length ? { skillIds } : {}),
               },
             });
           }

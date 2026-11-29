@@ -34,6 +34,9 @@ export async function GET(req: Request) {
     const includeArchived = url.searchParams.get("includeArchived") === "true";
     const archivedOnly = url.searchParams.get("archivedOnly") === "true";
     const search = url.searchParams.get("search")?.trim() || undefined;
+    const workspaceId = url.searchParams.get("workspaceId")?.trim() || undefined;
+    const projectId = url.searchParams.get("projectId")?.trim() || undefined;
+    const standaloneOnly = url.searchParams.get("standaloneOnly") === "true";
 
     const repo = getConversationRepository();
     const page = withLogContext(
@@ -45,6 +48,9 @@ export async function GET(req: Request) {
           includeArchived,
           archivedOnly,
           search,
+          workspaceId,
+          projectId,
+          standaloneOnly,
         })
     );
 

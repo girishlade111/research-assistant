@@ -488,9 +488,12 @@ export interface LLMResponse {
 }
 
 export interface LLMMessage {
-  role: "system" | "user" | "assistant";
+  role: "system" | "user" | "assistant" | "tool";
   content: string;
   parts?: LLMContentPart[];
+  toolCallId?: string;
+  toolName?: string;
+  toolCalls?: NormalizedToolCall[];
 }
 
 export interface LLMRequestOptions {
@@ -623,6 +626,37 @@ export interface ResearchResult {
     approvedPlanVersion?: number;
     parentResearchId?: string;
     contextBudget?: ContextBudgetReport;
+    knowledgeRetrieval?: {
+      traceId: string;
+      actualStrategy: string;
+      kbIdsSearched: string[];
+      selectedChunkCount: number;
+      citations: Array<{
+        citationId: string;
+        label: string;
+        kbId: string;
+        documentId: string;
+        revision: number;
+        chunkId: string;
+        sourceTitle: string;
+        sourceUrl?: string;
+        pageNumber?: number;
+        sectionPath?: string;
+        quote: string;
+      }>;
+    };
+    memoryContext?: {
+      foundCount: number;
+      includedCount: number;
+      memoryEnabled: boolean;
+      conflictWarnings?: string[];
+    };
+    agentId?: string;
+    agentVersion?: number;
+    agentName?: string;
+    executionId?: string;
+    skillIds?: string[];
+    toolInvocationsCount?: number;
     generatedAt?: string;
     query?: string;
   };
