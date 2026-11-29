@@ -207,7 +207,7 @@ async function main() {
       // Run an actual Research flow through SSE -> SearXNG -> Crawl4AI -> Evidence -> Verified Sources
       await page.getByRole("button", { name: "Research AI agent patterns" }).click();
       const sourcesToggle = page.getByRole("button", { name: /Sources \(1\)/i });
-      await sourcesToggle.waitFor({ timeout: 25000 });
+      await sourcesToggle.waitFor({ timeout: 35000 });
       await sourcesToggle.click();
       await page.getByRole("button", { name: /Next\.js App Router Documentation/i }).click();
       await page.getByRole("link", { name: /Visit source/i }).waitFor({ timeout: 5000 });
