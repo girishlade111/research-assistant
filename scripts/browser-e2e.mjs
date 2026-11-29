@@ -149,6 +149,10 @@ async function main() {
     }
   );
 
+  const nextLogs = [];
+  nextProc.stdout?.on("data", (d) => nextLogs.push(`[stdout] ${String(d).trimEnd()}`));
+  nextProc.stderr?.on("data", (d) => nextLogs.push(`[stderr] ${String(d).trimEnd()}`));
+
   const consoleErrors = [];
   const pageErrors = [];
   const cspViolations = [];
@@ -171,6 +175,8 @@ async function main() {
       });
       page.on("pageerror", (err) => pageErrors.push(err.message));
       page.on("securitypolicyviolation", (e) => cspViolations.push(e.violatedDirective));
+
+      try {
 
       await page.goto(BASE_URL, { waitUntil: "domcontentloaded" });
       console.log("TITLE:", await page.title(), "CONSOLE_ERRS:", consoleErrors, "PAGE_ERRS:", pageErrors, "CSP:", cspViolations);
@@ -295,6 +301,13 @@ async function main() {
           mobileHorizontalOverflow: overflow,
         })
       );
+      } catch (innerErr) {
+        const bodyText = await page.locator("body").innerText().catch(() => "");
+        console.error("E2E BODY TEXT:", bodyText.slice(0, 1500));
+        console.error("E2E CONSOLE ERRS:", consoleErrors);
+        console.error("E2E SERVER LOGS:\n" + nextLogs.slice(-30).join("\n"));
+        throw innerErr;
+      }
     } finally {
       await browser.close();
     }
