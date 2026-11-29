@@ -1,0 +1,24 @@
+{
+  "docker": {
+    "cliAvailable": false,
+    "daemonRunning": false,
+    "composeAvailable": false,
+    "rootCause": "Docker Desktop is not installed on Windows host; WSL 2 has zero Linux distributions installed."
+  },
+  "ports": {
+    "3000": "free",
+    "8080": "free",
+    "11235": "free",
+    "3128": "free"
+  },
+  "composeValidation": {
+    "file": "compose.yml",
+    "fixApplied": "Added loopback port binding 127.0.0.1:3128:3128 on egress-proxy and local loopback source ACL in squid.conf while keeping all private/metadata destination deny rules intact.",
+    "liveComposeCheck": "BLOCKED (Docker unavailable)"
+  },
+  "services": {
+    "searxng": { "endpoint": "http://127.0.0.1:8080", "status": "BLOCKED", "error": "ECONNREFUSED" },
+    "crawl4ai": { "endpoint": "http://127.0.0.1:11235", "status": "BLOCKED", "error": "ECONNREFUSED" },
+    "squidEgressProxy": { "endpoint": "http://127.0.0.1:3128", "status": "BLOCKED", "error": "ECONNREFUSED" }
+  }
+}

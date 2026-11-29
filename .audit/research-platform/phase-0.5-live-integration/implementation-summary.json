@@ -1,0 +1,60 @@
+{
+  "product": "ResAgent",
+  "package": "research-agent",
+  "phase": "Phase 0.5: Live Infrastructure Integration, Runtime Reliability, Core Workflow Verification & Bug Fixing",
+  "status": "PARTIALLY_COMPLETED_EXTERNAL_DEPENDENCIES_BLOCKED",
+  "branch": "master",
+  "auditedCommit": "10e9295530ea9d2dfd673e6b25026562d373e446",
+  "phase0StartingCommit": "e8fb863ad88e98879555da9f20d373fb648caf03",
+  "phase0LastReportedCommit": "384f3a040c51a2f96f06d2b4691b77b59b1e5e31",
+  "phase05StartingCommit": "f0e6ee52e22946036f6b91a1a1db111a37971e3b",
+  "currentHeadCommit": "8aee15564d8f21e880015bfbd7d611b0c9f9e10c",
+  "gates": {
+    "typecheck": { "command": "npm run typecheck", "exitCode": 0, "status": "PASS_STATIC" },
+    "lint": { "command": "npm run lint", "exitCode": 0, "status": "PASS_STATIC" },
+    "vitest": {
+      "command": "npm test",
+      "exitCode": 0,
+      "filesPassed": 21,
+      "filesTotal": 21,
+      "testsPassed": 119,
+      "testsTotal": 119,
+      "durationSeconds": 10.8,
+      "status": "PASS_MOCKED"
+    },
+    "build": { "command": "npm run build", "exitCode": 0, "status": "PASS_STATIC" },
+    "browserE2e": {
+      "command": "npm run test:e2e",
+      "exitCode": 0,
+      "consoleErrorsCount": 1,
+      "pageErrorsCount": 0,
+      "cspViolationsCount": 0,
+      "mobileHorizontalOverflow": false,
+      "status": "PASS_MOCKED"
+    },
+    "diagnose": { "command": "npm run diagnose", "exitCode": 0, "status": "PASS_LIVE" },
+    "diagnoseStrictChat": { "command": "npm run diagnose -- --strict --capability=chat", "exitCode": 0, "status": "PASS_LIVE" },
+    "diagnoseStrictResearch": { "command": "npm run diagnose -- --strict --capability=research", "exitCode": 1, "status": "BLOCKED" },
+    "infraCheck": { "command": "npm run infra:check", "exitCode": 1, "status": "BLOCKED" },
+    "liveIntegrationDefault": { "command": "npm run test:live", "exitCode": 2, "status": "BLOCKED" }
+  },
+  "reconciledBugSummary": {
+    "originalTotal": 45,
+    "originalActive": 44,
+    "withdrawn": 1,
+    "resolved": 27,
+    "partiallyResolved": 7,
+    "open": 10,
+    "newlyDiscoveredInPhase05": 5,
+    "newlyDiscoveredResolved": 5,
+    "combinedResolved": 32
+  },
+  "productionDatabase": {
+    "path": "data/resagent.db",
+    "userVersion": 2,
+    "tables": 19,
+    "researchRuns": 1,
+    "researchEvents": 60,
+    "modifiedByPhase05": false
+  }
+}

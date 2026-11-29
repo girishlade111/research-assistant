@@ -1,0 +1,40 @@
+{
+  "timestamp": "2026-11-29T14:42:00Z",
+  "host": {
+    "os": "Microsoft Windows 11 Home Insider Preview Single Language",
+    "version": "10.0.26340",
+    "architecture": "64-bit",
+    "cpu": "Intel(R) Core(TM) i5-10200H CPU @ 2.40GHz",
+    "cores": 4,
+    "logicalProcessors": 8,
+    "totalRamKb": 8221704,
+    "freeRamKbAtBaseline": 416660,
+    "freeDiskBytes": 108382576640,
+    "hypervisorDetected": true,
+    "wslDefaultVersion": 2,
+    "wslDistrosInstalled": []
+  },
+  "toolchain": {
+    "node": "v26.4.0",
+    "targetLts": "v24",
+    "supportedRange": ">=24 <27",
+    "npm": "11.17.0",
+    "python": "3.14.6",
+    "docker": "NOT_INSTALLED",
+    "podman": "NOT_INSTALLED",
+    "winget": "C:\\Users\\Girish Lade\\AppData\\Local\\Microsoft\\WindowsApps\\winget.exe",
+    "browser": "chrome.exe"
+  },
+  "dependencies": {
+    "nodeRuntime": "DEGRADED",
+    "appProcess": "READY_IN_E2E",
+    "authentication": "CONFIGURED",
+    "database": "READY",
+    "openrouterProvider": "NOT_TESTED",
+    "nvidiaProvider": "UNAVAILABLE",
+    "searxng": "UNAVAILABLE",
+    "crawl4ai": "UNAVAILABLE",
+    "squidEgressProxy": "UNAVAILABLE",
+    "browser": "READY"
+  }
+}
