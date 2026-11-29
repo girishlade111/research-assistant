@@ -38,6 +38,7 @@ export function runReportQualityGate(params: {
   citationValidation: CitationValidationSummary;
   existingPartialReason?: string;
   isDegradedSearch: boolean;
+  isDeterministicFallbackReport?: boolean;
 }): ReportQualityGateResult {
   const notes: string[] = [];
   const trimmed = params.reportMarkdown.trim();
@@ -83,6 +84,18 @@ export function runReportQualityGate(params: {
     );
   }
 
+  if (params.citationValidation.removedUnsupportedStatements > 0) {
+    forcePartial = true;
+    notes.push(
+      `Citation gate removed or sanitized ${params.citationValidation.removedUnsupportedStatements} unsupported statement(s) or external URL(s).`
+    );
+  }
+
+  if (params.isDeterministicFallbackReport && params.intent.requiresWebResearch) {
+    forcePartial = true;
+    notes.push("Report generated via deterministic fallback summary without AI synthesis.");
+  }
+
   if (params.sources.length > 0 && params.citationValidation.validCitations === 0) {
     forcePartial = true;
     notes.push("Generated report had zero valid inline citations despite retrieved sources.");
@@ -116,8 +129,11 @@ export function runReportQualityGate(params: {
       (rc) => rc.validationStatus === "unverified" || rc.validationStatus === "removed"
     ).length ?? 0;
   if (unmappedReportClaims > 0) {
+    if (params.sources.length > 0) {
+      forcePartial = true;
+    }
     notes.push(
-      `${unmappedReportClaims} report statement(s) lacked a direct extracted claim mapping or were removed.`
+      `${unmappedReportClaims} report statement(s) lacked a direct supporting claim mapping, lacked inline citations, or were removed.`
     );
   }
 

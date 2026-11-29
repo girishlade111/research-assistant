@@ -212,6 +212,7 @@ export async function generateGroundedReport(params: {
           reportMarkdown: response.content,
           sources: params.sources,
           claims: params.claims,
+          evidence: params.evidence,
         });
 
         // If report failed citation validation catastrophically and we have another attempt, append note

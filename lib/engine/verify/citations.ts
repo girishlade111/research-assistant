@@ -106,6 +106,47 @@ function splitMarkdownIntoSectionSentences(markdown: string): Array<{
   return out;
 }
 
+function extractTopicTokens(text: string): string[] {
+  const stop = new Set(["this", "that", "with", "from", "they", "their", "have", "were", "when", "where", "which", "about", "there", "these", "those", "into", "over", "also", "only", "been", "more", "some", "than", "then", "such", "reference"]);
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9\u0900-\u097f\s-]/gi, " ")
+    .split(/\s+/)
+    .filter((t) => t.length >= 4 && !stop.has(t));
+}
+
+function hasTopicalSupportForSentence(params: {
+  sentence: string;
+  citedSourceIds: string[];
+  claims: ResearchClaim[];
+  evidence: Evidence[];
+  sources: ResearchSource[];
+}): boolean {
+  const sentTokens = extractTopicTokens(params.sentence);
+  if (sentTokens.length < 2) return true;
+
+  const citedTexts: string[] = [];
+  for (const c of params.claims) {
+    if (c.sourceIds.some((sid) => params.citedSourceIds.includes(sid))) {
+      citedTexts.push(c.text);
+    }
+  }
+  for (const e of params.evidence) {
+    if (params.citedSourceIds.includes(e.sourceId)) {
+      citedTexts.push(e.claimText, e.exactQuote);
+    }
+  }
+  for (const s of params.sources) {
+    if (params.citedSourceIds.includes(s.id)) {
+      citedTexts.push(s.title, s.snippet);
+    }
+  }
+
+  const corpus = citedTexts.join(" ").toLowerCase();
+  if (!corpus.trim()) return true;
+  return sentTokens.some((tok) => corpus.includes(tok));
+}
+
 /**
  * Validates all inline citation markers ([S1], [1], etc.) in a generated report
  * against the verified source bibliography, traces statements back to claims & evidence
@@ -116,6 +157,7 @@ export function validateAndNormalizeReportCitations(params: {
   reportMarkdown: string;
   sources: ResearchSource[];
   claims: ResearchClaim[];
+  evidence?: Evidence[];
 }): {
   normalizedMarkdown: string;
   citedSourceIndices: number[];
@@ -127,6 +169,7 @@ export function validateAndNormalizeReportCitations(params: {
   const reportClaims: ReportClaim[] = [];
   let totalInlineCitations = 0;
   let removedUnsupportedStatements = 0;
+  let ungroundedMaterialAssertions = 0;
 
   const allowedUrls = new Set(params.sources.map((s) => s.url));
   const allowedCanonicals = new Set(
@@ -137,11 +180,16 @@ export function validateAndNormalizeReportCitations(params: {
   const processedLines: string[] = [];
 
   for (const { sectionId, line } of sectionLines) {
-    // Headings & blank lines pass through directly (after URL check)
+    // Headings & blank lines pass through directly
     if (!line.trim() || /^#{1,6}\s+/.test(line.trim())) {
       processedLines.push(line);
       continue;
     }
+
+    const isMetaSection =
+      sectionId === "verified-sources" ||
+      sectionId === "research-limitations" ||
+      line.trim().startsWith(">");
 
     // Split line into sentences while keeping markdown list prefix intact if single sentence
     const sentences = line.split(/(?<=[.!?])\s+(?=[A-Z0-9\[])/);
@@ -206,20 +254,47 @@ export function validateAndNormalizeReportCitations(params: {
         const matchedClaim = params.claims.find((c) =>
           c.sourceIds.some((sid) => citedSourceIds.includes(sid))
         );
+        const topicalOk = hasTopicalSupportForSentence({
+          sentence: rewritten,
+          citedSourceIds,
+          claims: params.claims,
+          evidence: params.evidence ?? [],
+          sources: params.sources,
+        });
 
         reportClaims.push({
           reportSectionId: sectionId,
           claimId: matchedClaim?.id ?? "source-linked",
           evidenceIds: matchedClaim?.supportingEvidenceIds ?? [],
           citationIds: Array.from(new Set(sentCitationIds)),
-          validationStatus: matchedClaim
-            ? matchedClaim.verificationStatus === "supported"
-              ? "verified"
-              : "partially_verified"
-            : "unverified",
-          validationReason: matchedClaim
-            ? `Linked to claim ${matchedClaim.id} (${matchedClaim.verificationStatus})`
-            : "Cited source exists, but no extracted claim record matched this sentence.",
+          validationStatus: !topicalOk
+            ? "unverified"
+            : matchedClaim
+              ? matchedClaim.verificationStatus === "supported"
+                ? "verified"
+                : "partially_verified"
+              : "unverified",
+          validationReason: !topicalOk
+            ? "Cited source lacks supporting claim or topical evidence matching this assertion."
+            : matchedClaim
+              ? `Linked to claim ${matchedClaim.id} (${matchedClaim.verificationStatus})`
+              : "Cited source exists, but no extracted claim record matched this sentence.",
+        });
+      } else if (
+        validCount > 0 &&
+        !isMetaSection &&
+        /(\d+(?:\.\d+)?\s*(?:%|percent|ms|seconds?|kb|mb|gb|tb|usd|eur|gbp|inr)|[$€£₹]\s*\d)/i.test(
+          rewritten
+        )
+      ) {
+        ungroundedMaterialAssertions += 1;
+        reportClaims.push({
+          reportSectionId: sectionId,
+          claimId: "uncited-quantitative",
+          evidenceIds: [],
+          citationIds: [],
+          validationStatus: "unverified",
+          validationReason: "Quantitative factual assertion in report body has no inline citation.",
         });
       }
 
@@ -231,9 +306,10 @@ export function validateAndNormalizeReportCitations(params: {
   }
 
   const validCitations = totalInlineCitations - invalidCitationIds.length;
-  const uncitedClaimCount = params.claims.filter(
-    (c) => c.verificationStatus === "unverified" || c.verificationStatus === "insufficient_evidence"
-  ).length;
+  const uncitedClaimCount =
+    params.claims.filter(
+      (c) => c.verificationStatus === "unverified" || c.verificationStatus === "insufficient_evidence"
+    ).length + ungroundedMaterialAssertions;
 
   const notes: string[] = [];
   if (invalidCitationIds.length > 0) {

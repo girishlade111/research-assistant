@@ -9,7 +9,7 @@ app:
   timeout_seconds: 30
 
 crawler:
-  memory_threshold_percent: 75.0
+  memory_threshold_percent: 70.0
   rate_limiter:
     base_delay: [1.0, 2.0]
     max_delay: 15.0
@@ -19,7 +19,7 @@ crawler:
     batch_process: 60.0
   browser:
     headless: true
-    max_pages: 4
+    max_pages: 2
     ignore_https_errors: false
     extra_args:
       - "--disable-gpu"

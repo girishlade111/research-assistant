@@ -94,15 +94,50 @@ export function buildFileDocuments(files: FileContext[]): Array<{
     });
 }
 
+function selectQuestionIdForPassage(
+  passage: DocumentPassage,
+  subQuestions: ResearchPlan["subQuestions"],
+  fallbackIndex: number
+): string {
+  if (subQuestions.length === 0) return "q1";
+  const passageText = `${passage.title} ${passage.text}`.toLowerCase();
+  const termsOf = (text: string) =>
+    text
+      .toLowerCase()
+      .replace(/[^a-z0-9\u0900-\u097f\s-]/gi, " ")
+      .split(/\s+/)
+      .filter((t) => t.length > 3);
+
+  let bestId = subQuestions[fallbackIndex % subQuestions.length].id;
+  let bestScore = -1;
+
+  subQuestions.forEach((q, idx) => {
+    const qTerms = new Set(termsOf(`${q.question} ${q.queries.join(" ")}`));
+    let hits = 0;
+    for (const term of qTerms) {
+      if (passageText.includes(term)) hits += 1;
+    }
+    const score = qTerms.size > 0 ? hits / qTerms.size : 0;
+    // Slight tie-breaker favoring required questions & diverse assignment
+    const weighted = score + (q.required ? 0.02 : 0) + (idx === fallbackIndex % subQuestions.length ? 0.01 : 0);
+    if (hits > 0 && weighted > bestScore) {
+      bestScore = weighted;
+      bestId = q.id;
+    }
+  });
+
+  return bestId;
+}
+
 function deterministicFallbackExtraction(
   passages: DocumentPassage[],
   plan: ResearchPlan
 ): Evidence[] {
   const now = new Date().toISOString();
-  const defaultQ = plan.subQuestions[0]?.id ?? "q1";
   const out: Evidence[] = [];
 
-  for (const p of passages.slice(0, 12)) {
+  for (let idx = 0; idx < Math.min(12, passages.length); idx++) {
+    const p = passages[idx];
     const sentences = p.text
       .split(/(?<=[.!?])\s+/)
       .map((s) => s.trim())
@@ -114,7 +149,7 @@ function deterministicFallbackExtraction(
       id: `ev-${crypto.randomUUID().slice(0, 10)}`,
       sourceId: p.sourceId,
       documentId: p.documentId,
-      researchQuestionId: defaultQ,
+      researchQuestionId: selectQuestionIdForPassage(p, plan.subQuestions, idx),
       claimText: quote,
       exactQuote: quote,
       surroundingContext: p.text.slice(0, 500),

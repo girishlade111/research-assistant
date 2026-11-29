@@ -17,6 +17,14 @@ export async function exportToPdf(result: ResearchResult) {
   const contentWidth = pageWidth - 2 * margin;
 
   let y = 25;
+  const maxBodyY = pageHeight - 22;
+
+  const ensureSpace = (neededMm: number) => {
+    if (y + neededMm > maxBodyY) {
+      doc.addPage();
+      y = margin;
+    }
+  };
 
   const addText = (
     text: string,
@@ -24,25 +32,39 @@ export async function exportToPdf(result: ResearchResult) {
     isBold: boolean = false,
     color: [number, number, number] = [0, 0, 0]
   ) => {
+    const clean = text
+      .replace(/\r\n/g, "\n")
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, "$1 ($2)")
+      .replace(/\*\*/g, "")
+      .replace(/__/g, "");
+    const lineHeight = Math.max(4.4, size * 0.48);
+
     doc.setFontSize(size);
     doc.setFont("helvetica", isBold ? "bold" : "normal");
     doc.setTextColor(color[0], color[1], color[2]);
 
-    const lines = doc.splitTextToSize(text, contentWidth);
-    if (y + lines.length * (size / 2) > pageHeight - margin) {
-      doc.addPage();
-      y = margin;
+    const paragraphs = clean.split("\n");
+    for (const para of paragraphs) {
+      if (!para.trim()) {
+        y += lineHeight * 0.6;
+        continue;
+      }
+      const wrapped = doc.splitTextToSize(para, contentWidth) as string[];
+      for (const line of wrapped) {
+        ensureSpace(lineHeight + 1);
+        doc.text(line, margin, y);
+        y += lineHeight;
+      }
+      y += 1.5;
     }
-
-    doc.text(lines, margin, y);
-    y += lines.length * (size / 2.5) + 4;
   };
 
   const addHeading = (text: string, level: number = 1) => {
-    const size = level === 1 ? 16 : level === 2 ? 13 : 11;
+    const size = level === 1 ? 15 : level === 2 ? 12.5 : 11;
+    ensureSpace(size * 0.6 + 6);
     y += 4;
     addText(text.toUpperCase(), size, true, [0, 0, 0]);
-    y += 2;
+    y += 1;
   };
 
   // Header

@@ -108,9 +108,17 @@ function inferResearchKind(
 }
 
 function extractComparisonsDeterministic(query: string): string[] {
-  const vsMatch = query.match(/([A-Za-z0-9.+-]+(?:\s+[A-Za-z0-9.+-]+)?)\s+(?:vs\.?|versus)\s+([A-Za-z0-9.+-]+(?:\s+[A-Za-z0-9.+-]+)?)/i);
+  const vsMatch = query.match(
+    /([A-Za-z0-9.+-]+(?:\s+[A-Za-z0-9.+-]+)?)\s+(?:vs\.?|versus)\s+([A-Za-z0-9.+-]+(?:\s+[A-Za-z0-9.+-]+)?)/i
+  );
   if (vsMatch) {
     return [vsMatch[1].trim(), vsMatch[2].trim()];
+  }
+  const cmpMatch = query.match(
+    /\b(?:compare|comparison of|difference between)\s+([A-Za-z0-9.+-]+(?:\s+[A-Za-z0-9.+-]+)?)\s+(?:and|with|to)\s+([A-Za-z0-9.+-]+(?:\s+[A-Za-z0-9.+-]+)?)(?=\s+(?:for|in|on|regarding|when|with)\b|[.,?!]|$)/i
+  );
+  if (cmpMatch) {
+    return [cmpMatch[1].trim(), cmpMatch[2].trim()];
   }
   return [];
 }

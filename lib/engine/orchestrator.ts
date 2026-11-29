@@ -733,6 +733,7 @@ export async function runDeepResearchOrchestrator(
       citationValidation: generated.citationValidation,
       existingPartialReason: partialReason,
       isDegradedSearch: stateData.isDegradedSearch,
+      isDeterministicFallbackReport: generated.isDeterministicFallbackReport,
     });
 
     for (const qNote of qualityGate.notes) {
