@@ -1,0 +1,101 @@
+﻿
+> research-agent@0.1.0 diagnose
+> node scripts/diagnose.mjs --strict --capability=research
+
+{
+  "timestamp": "2026-11-29T14:38:09.880Z",
+  "runtime": {
+    "node": "v26.4.0",
+    "targetLts": "v24",
+    "supportedRange": ">=24 <27",
+    "compatible": true,
+    "platform": "win32"
+  },
+  "configuration": {
+    "nvidiaKeyConfigured": false,
+    "openrouterKeyConfigured": true,
+    "anyProviderConfigured": true,
+    "accessSecretConfigured": true,
+    "allowPaidModelFallback": false,
+    "crawlRequireEgressProxy": true,
+    "egressProxyConfigured": true
+  },
+  "dependencies": {
+    "nodeRuntime": "DEGRADED",
+    "appProcess": "UNAVAILABLE",
+    "authentication": "CONFIGURED",
+    "database": "READY",
+    "openrouterProvider": "NOT_TESTED",
+    "nvidiaProvider": "UNAVAILABLE",
+    "searxng": "UNAVAILABLE",
+    "crawl4ai": "UNAVAILABLE",
+    "squidEgressProxy": "UNAVAILABLE",
+    "browser": "READY"
+  },
+  "services": {
+    "nextjsApp": {
+      "endpoint": "http://127.0.0.1:3000",
+      "reachable": false,
+      "ready": false,
+      "statusCode": null,
+      "latencyMs": 21,
+      "error": "ECONNREFUSED"
+    },
+    "sqlite": {
+      "pathRedacted": "resagent.db",
+      "exists": true,
+      "ready": true,
+      "tables": 19,
+      "userVersion": 2,
+      "nonTerminalRuns": 0,
+      "error": null
+    },
+    "searxng": {
+      "endpoint": "http://127.0.0.1:8080",
+      "reachable": false,
+      "ready": false,
+      "statusCode": null,
+      "latencyMs": 128,
+      "error": "ECONNREFUSED"
+    },
+    "crawl4ai": {
+      "endpoint": "http://127.0.0.1:11235",
+      "reachable": false,
+      "ready": false,
+      "statusCode": null,
+      "latencyMs": 21,
+      "error": "ECONNREFUSED"
+    },
+    "squidEgressProxy": {
+      "endpoint": "http://127.0.0.1:3128",
+      "reachable": false,
+      "ready": false,
+      "latencyMs": 20,
+      "error": "ECONNREFUSED"
+    },
+    "browser": {
+      "found": true,
+      "kind": "chrome.exe"
+    }
+  },
+  "capabilities": {
+    "normalChat": true,
+    "corpusMode": true,
+    "webSearch": false,
+    "deepResearch": false,
+    "researchPlanning": true,
+    "fileProcessing": true,
+    "reportExport": true,
+    "browserTesting": true,
+    "applicationProcess": false,
+    "authentication": true,
+    "database": true
+  }
+}
+node.exe : Strict readiness check FAILED for capability 'research'.
+At line:1 char:1
++ & "C:\Program Files\nodejs/node.exe" "C:\Program Files\nodejs/node_mo ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Strict readines...ity 'research'.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 

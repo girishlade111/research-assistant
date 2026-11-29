@@ -1,0 +1,385 @@
+﻿
+> research-agent@0.1.0 test
+> vitest run
+
+node.exe : (node:7604) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` 
+instead.
+At line:1 char:1
++ & "C:\Program Files\nodejs/node.exe" "C:\Program Files\nodejs/node_mo ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ((node:7604) [DE...oks()` instead.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+(Use `node --trace-deprecation ...` to show where the warning was created)
+
+[1m[46m RUN [49m[22m [36mv3.2.7 [39m[90mC:/Users/Girish Lade/OneDrive/Desktop/research-assistant[39m
+
+[90mstdout[2m | tests/db-migrations-and-budgets.test.ts[2m > [22m[2mPhase 0L & 0M: SQLite Migrations, Backup/Restore, Archive Retention & Atomic Daily Budgets[2m > [22m[2minitializes an empty database to LATEST_SCHEMA_VERSION and handles repeated startups cleanly
+[22m[39m{"ts":"2026-11-29T14:37:42.863Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:42.871Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+[90mstdout[2m | tests/db-migrations-and-budgets.test.ts[2m > [22m[2mPhase 0L & 0M: SQLite Migrations, Backup/Restore, Archive Retention & Atomic Daily Budgets[2m > [22m[2mupgrades an existing pre-migration database (user_version=0) without destroying existing rows
+[22m[39m{"ts":"2026-11-29T14:37:43.597Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:43.601Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+[90mstdout[2m | tests/db-migrations-and-budgets.test.ts[2m > [22m[2mPhase 0L & 0M: SQLite Migrations, Backup/Restore, Archive Retention & Atomic Daily Budgets[2m > [22m[2mrolls back failed migrations atomically and refuses to boot on future schema versions
+[22m[39m{"ts":"2026-11-29T14:37:43.701Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:43.739Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+[90mstderr[2m | tests/db-migrations-and-budgets.test.ts[2m > [22m[2mPhase 0L & 0M: SQLite Migrations, 
+Backup/Restore, Archive Retention & Atomic Daily Budgets[2m > [22m[2mrolls back failed migrations atomically and 
+refuses to boot on future schema versions
+[22m[39m{"ts":"2026-11-29T14:37:43.751Z","level":"error","msg":"SQLite schema migration 
+failed","meta":{"version":3,"name":"broken_migration","error":"Simulated mid-migration failure"}}
+
+[90mstderr[2m | tests/search.test.ts[2m > [22m[2mSearch Integration & Normalization[2m > [22m[2mrejects 
+invalid SearXNG schema payloads
+[22m[39m{"ts":"2026-11-29T14:37:43.811Z","level":"warn","msg":"SearXNG search 
+failed","meta":{"query":"[REDACTED_CONTENT len=3]","error":"Invalid SearXNG JSON payload"}}
+
+[90mstdout[2m | tests/db-migrations-and-budgets.test.ts[2m > [22m[2mPhase 0L & 0M: SQLite Migrations, Backup/Restore, Archive Retention & Atomic Daily Budgets[2m > [22m[2mperforms WAL-safe backup, verifies integrity, and restores synthetic database without data loss
+[22m[39m{"ts":"2026-11-29T14:37:43.882Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:43.885Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+[90mstdout[2m | tests/db-migrations-and-budgets.test.ts[2m > [22m[2mPhase 0L & 0M: SQLite Migrations, Backup/Restore, Archive Retention & Atomic Daily Budgets[2m > [22m[2marchives expired terminal runs to JSON before deletion and honors retentionDays=0
+[22m[39m{"ts":"2026-11-29T14:37:44.166Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:44.170Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+[90mstderr[2m | tests/search.test.ts[2m > [22m[2mSearch Integration & Normalization[2m > [22m[2mhandles 
+SearXNG timeouts cleanly
+[22m[39m{"ts":"2026-11-29T14:37:44.294Z","level":"warn","msg":"SearXNG search 
+failed","meta":{"query":"[REDACTED_CONTENT len=12]","error":"SearXNG search timed out"}}
+
+ [32m✓[39m tests/crawler.test.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 535[2mms[22m[39m
+   [33m[2m✓[22m[39m Crawler & Content Quality Tests[2m > [22mcategorizes timeouts and blocks unsafe redirect destinations [33m 473[2mms[22m[39m
+[90mstdout[2m | tests/db-migrations-and-budgets.test.ts[2m > [22m[2mPhase 0L & 0M: SQLite Migrations, Backup/Restore, Archive Retention & Atomic Daily Budgets[2m > [22m[2menforces atomic daily usage caps across parallel managers without check-then-act overflow
+[22m[39m{"ts":"2026-11-29T14:37:44.291Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:44.321Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+ [32m✓[39m tests/db-migrations-and-budgets.test.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 1608[2mms[22m[39m
+   [33m[2m✓[22m[39m Phase 0L & 0M: SQLite Migrations, Backup/Restore, Archive Retention & Atomic Daily Budgets[2m > [22mupgrades an existing pre-migration database (user_version=0) without destroying existing rows [33m 678[2mms[22m[39m
+   [33m[2m✓[22m[39m Phase 0L & 0M: SQLite Migrations, Backup/Restore, Archive Retention & Atomic Daily Budgets[2m > [22mperforms WAL-safe backup, verifies integrity, and restores synthetic database without data loss [33m 304[2mms[22m[39m
+[90mstdout[2m | tests/verification-and-worker.test.ts[2m > [22m[2mVerification Hardening, Budget Boundaries, Worker Fencing & SQLite Persistence[2m > [22m[2mpreserves run, checkpoint, budget, and lease fencing across SQLite database reopen
+[22m[39m{"ts":"2026-11-29T14:37:44.353Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:44.389Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+[90mstdout[2m | tests/chat-and-retrieval.test.ts[2m > [22m[2mPhase 0E & 0F: Core Chat Mode, Search & Crawler Stabilization[2m > [22m[2mdistinguishes empty SearXNG results from malformed HTML/JSON and unreachable server
+[22m[39m{"ts":"2026-11-29T14:37:44.521Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:44.523Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+[90mstdout[2m | tests/verification-and-worker.test.ts[2m > [22m[2mVerification Hardening, Budget Boundaries, Worker Fencing & SQLite Persistence[2m > [22m[2machieves legitimate COMPLETED state on positive-control benchmark cases and PARTIAL on negative controls
+[22m[39m{"ts":"2026-11-29T14:37:44.648Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:44.648Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+[90mstderr[2m | tests/chat-and-retrieval.test.ts[2m > [22m[2mPhase 0E & 0F: Core Chat Mode, Search & Crawler 
+Stabilization[2m > [22m[2mdistinguishes empty SearXNG results from malformed HTML/JSON and unreachable server
+[22m[39m{"ts":"2026-11-29T14:37:44.688Z","level":"warn","msg":"SearXNG search 
+failed","meta":{"query":"[REDACTED_CONTENT len=8]","error":"Invalid SearXNG JSON payload"}}
+
+[90mstderr[2m | tests/search.test.ts[2m > [22m[2mSearch Integration & Normalization[2m > [22m[2mmarks degraded 
+fallback explicitly when SearXNG fails
+[22m[39m{"ts":"2026-11-29T14:37:44.702Z","level":"warn","msg":"SearXNG search 
+failed","meta":{"query":"[REDACTED_CONTENT len=10]","error":"SearXNG request failed: ECONNREFUSED"}}
+
+[90mstdout[2m | tests/verification-and-worker.test.ts[2m > [22m[2mVerification Hardening, Budget Boundaries, Worker Fencing & SQLite Persistence[2m > [22m[2machieves legitimate COMPLETED state on positive-control benchmark cases and PARTIAL on negative controls
+[22m[39m{"ts":"2026-11-29T14:37:44.704Z","level":"info","msg":"Research run finished","meta":{"researchId":"bench_tech-1_c89042","state":"PARTIAL","durationMs":49,"sources":1,"claims":1}}
+
+[90mstdout[2m | tests/verification-and-worker.test.ts[2m > [22m[2mVerification Hardening, Budget Boundaries, Worker Fencing & SQLite Persistence[2m > [22m[2machieves legitimate COMPLETED state on positive-control benchmark cases and PARTIAL on negative controls
+[22m[39m{"ts":"2026-11-29T14:37:44.732Z","level":"info","msg":"Research run finished","meta":{"researchId":"bench_comp-1_37fd5e","state":"PARTIAL","durationMs":25,"sources":2,"claims":2}}
+
+[90mstdout[2m | tests/verification-and-worker.test.ts[2m > [22m[2mVerification Hardening, Budget Boundaries, Worker Fencing & SQLite Persistence[2m > [22m[2machieves legitimate COMPLETED state on positive-control benchmark cases and PARTIAL on negative controls
+[22m[39m{"ts":"2026-11-29T14:37:44.761Z","level":"info","msg":"Research run finished","meta":{"researchId":"bench_sci-1_3ae86b","state":"PARTIAL","durationMs":27,"sources":1,"claims":1}}
+
+[90mstdout[2m | tests/verification-and-worker.test.ts[2m > [22m[2mVerification Hardening, Budget Boundaries, Worker Fencing & SQLite Persistence[2m > [22m[2machieves legitimate COMPLETED state on positive-control benchmark cases and PARTIAL on negative controls
+[22m[39m{"ts":"2026-11-29T14:37:44.798Z","level":"info","msg":"Research run finished","meta":{"researchId":"bench_curr-1_b26047","state":"PARTIAL","durationMs":34,"sources":1,"claims":1}}
+
+[90mstderr[2m | tests/search.test.ts[2m > [22m[2mSearch Integration & Normalization[2m > [22m[2mmarks degraded 
+fallback explicitly when SearXNG fails
+[22m[39m{"ts":"2026-11-29T14:37:44.702Z","level":"warn","msg":"Falling back from SearXNG to degraded 
+search","meta":{"error":"SearXNG request failed: ECONNREFUSED"}}
+
+[90mstdout[2m | tests/verification-and-worker.test.ts[2m > [22m[2mVerification Hardening, Budget Boundaries, Worker Fencing & SQLite Persistence[2m > [22m[2machieves legitimate COMPLETED state on positive-control benchmark cases and PARTIAL on negative controls
+[22m[39m{"ts":"2026-11-29T14:37:44.825Z","level":"info","msg":"Research run finished","meta":{"researchId":"bench_num-1_392c2e","state":"PARTIAL","durationMs":24,"sources":1,"claims":1}}
+
+[90mstdout[2m | tests/verification-and-worker.test.ts[2m > [22m[2mVerification Hardening, Budget Boundaries, Worker Fencing & SQLite Persistence[2m > [22m[2machieves legitimate COMPLETED state on positive-control benchmark cases and PARTIAL on negative controls
+[22m[39m{"ts":"2026-11-29T14:37:44.862Z","level":"info","msg":"Research run finished","meta":{"researchId":"bench_conf-1_a91cda","state":"PARTIAL","durationMs":35,"sources":2,"claims":2}}
+
+[90mstdout[2m | tests/verification-and-worker.test.ts[2m > [22m[2mVerification Hardening, Budget Boundaries, Worker Fencing & SQLite Persistence[2m > [22m[2machieves legitimate COMPLETED state on positive-control benchmark cases and PARTIAL on negative controls
+[22m[39m{"ts":"2026-11-29T14:37:44.897Z","level":"info","msg":"Research run finished","meta":{"researchId":"bench_insuff-1_d9b0a9","state":"PARTIAL","durationMs":33,"sources":0,"claims":0}}
+
+[90mstdout[2m | tests/context-and-streaming.test.ts[2m > [22m[2mPhase 0I & 0J: Context Budget, PDF Truncation Disclosure & SSE Streaming[2m > [22m[2mfits small and multiple attachments cleanly within model context budget
+[22m[39m{"ts":"2026-11-29T14:37:44.929Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:44.932Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+[90mstdout[2m | tests/verification-and-worker.test.ts[2m > [22m[2mVerification Hardening, Budget Boundaries, Worker Fencing & SQLite Persistence[2m > [22m[2machieves legitimate COMPLETED state on positive-control benchmark cases and PARTIAL on negative controls
+[22m[39m{"ts":"2026-11-29T14:37:44.954Z","level":"info","msg":"Research run finished","meta":{"researchId":"bench_pos-tech-1_4abdc7","state":"COMPLETED","durationMs":56,"sources":1,"claims":1}}
+
+[90mstdout[2m | tests/context-and-streaming.test.ts[2m > [22m[2mPhase 0I & 0J: Context Budget, PDF Truncation Disclosure & SSE Streaming[2m > [22m[2mdiscloses oversized attachments, long conversation omissions, and source competition
+[22m[39m{"ts":"2026-11-29T14:37:44.961Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:44.963Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+[90mstdout[2m | tests/verification-and-worker.test.ts[2m > [22m[2mVerification Hardening, Budget Boundaries, Worker Fencing & SQLite Persistence[2m > [22m[2machieves legitimate COMPLETED state on positive-control benchmark cases and PARTIAL on negative controls
+[22m[39m{"ts":"2026-11-29T14:37:44.993Z","level":"info","msg":"Research run finished","meta":{"researchId":"bench_pos-comp-1_74288e","state":"COMPLETED","durationMs":37,"sources":2,"claims":2}}
+
+ [32m✓[39m tests/verification-and-worker.test.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 698[2mms[22m[39m
+   [33m[2m✓[22m[39m Verification Hardening, Budget Boundaries, Worker Fencing & SQLite Persistence[2m > [22machieves legitimate COMPLETED state on positive-control benchmark cases and PARTIAL on negative controls [33m 561[2mms[22m[39m
+[90mstderr[2m | tests/chat-and-retrieval.test.ts[2m > [22m[2mPhase 0E & 0F: Core Chat Mode, Search & Crawler 
+Stabilization[2m > [22m[2mdistinguishes empty SearXNG results from malformed HTML/JSON and unreachable server
+[22m[39m{"ts":"2026-11-29T14:37:45.120Z","level":"warn","msg":"SearXNG search 
+failed","meta":{"query":"[REDACTED_CONTENT len=11]","error":"SearXNG request failed: fetch failed"}}
+
+[90mstdout[2m | tests/chat-and-retrieval.test.ts[2m > [22m[2mPhase 0E & 0F: Core Chat Mode, Search & Crawler Stabilization[2m > [22m[2mhandles Crawl4AI success, empty results, timeouts, unsafe URLs, and cancellation using local HTTP fixtures
+[22m[39m{"ts":"2026-11-29T14:37:45.133Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:45.136Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+[90mstdout[2m | tests/context-and-streaming.test.ts[2m > [22m[2mPhase 0I & 0J: Context Budget, PDF Truncation Disclosure & SSE Streaming[2m > [22m[2mestimates multilingual non-ASCII text conservatively and rejects invalid context config
+[22m[39m{"ts":"2026-11-29T14:37:45.380Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:45.381Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+[90mstdout[2m | tests/context-and-streaming.test.ts[2m > [22m[2mPhase 0I & 0J: Context Budget, PDF Truncation Disclosure & SSE Streaming[2m > [22m[2mdiscloses PDF page truncation clearly when exceeding 40 pages
+[22m[39m{"ts":"2026-11-29T14:37:45.389Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:45.389Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+ [32m✓[39m tests/search.test.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 2041[2mms[22m[39m
+   [33m[2m✓[22m[39m Search Integration & Normalization[2m > [22mhandles SearXNG timeouts cleanly [33m 479[2mms[22m[39m
+   [33m[2m✓[22m[39m Search Integration & Normalization[2m > [22mmarks degraded fallback explicitly when SearXNG fails [33m 1454[2mms[22m[39m
+[90mstdout[2m | tests/chat-and-retrieval.test.ts[2m > [22m[2mPhase 0E & 0F: Core Chat Mode, Search & Crawler Stabilization[2m > [22m[2mkeeps normal chat mode on the fast direct path without requiring Crawl4AI or creating Deep Research runs
+[22m[39m{"ts":"2026-11-29T14:37:46.259Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:46.260Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+ [32m✓[39m tests/chat-and-retrieval.test.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 1771[2mms[22m[39m
+   [33m[2m✓[22m[39m Phase 0E & 0F: Core Chat Mode, Search & Crawler Stabilization[2m > [22mdistinguishes empty SearXNG results from malformed HTML/JSON and unreachable server [33m 615[2mms[22m[39m
+   [33m[2m✓[22m[39m Phase 0E & 0F: Core Chat Mode, Search & Crawler Stabilization[2m > [22mhandles Crawl4AI success, empty results, timeouts, unsafe URLs, and cancellation using local HTTP fixtures [33m 1130[2mms[22m[39m
+[90mstdout[2m | tests/startup-recovery.test.ts[2m > [22m[2mPhase 0B: Startup Recovery & Lease Hygiene[2m > [22m[2mrecovers an interrupted run with expired lease and valid checkpoint
+[22m[39m{"ts":"2026-11-29T14:37:47.207Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:47.210Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+[90mstdout[2m | tests/startup-recovery.test.ts[2m > [22m[2mPhase 0B: Startup Recovery & Lease Hygiene[2m > [22m[2mrecovers an interrupted run with expired lease and valid checkpoint
+[22m[39m{"ts":"2026-11-29T14:37:47.215Z","level":"info","msg":"Recovering stale research run from checkpoint","meta":{"researchId":"res_expired_1","state":"PLANNING","attempt":1}}
+
+[90mstdout[2m | tests/startup-recovery.test.ts[2m > [22m[2mPhase 0B: Startup Recovery & Lease Hygiene[2m > [22m[2mrecovers an interrupted run with expired lease and valid checkpoint
+[22m[39m{"ts":"2026-11-29T14:37:47.294Z","level":"info","msg":"Research run finished","meta":{"researchId":"res_expired_1","state":"COMPLETED","durationMs":72,"sources":0,"claims":0}}
+
+[90mstdout[2m | tests/startup-recovery.test.ts[2m > [22m[2mPhase 0B: Startup Recovery & Lease Hygiene[2m > [22m[2mrecords observable error status when recovery throws an unexpected exception
+[22m[39m{"ts":"2026-11-29T14:37:47.399Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:47.401Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+[90mstderr[2m | tests/startup-recovery.test.ts[2m > [22m[2mPhase 0B: Startup Recovery & Lease Hygiene[2m > 
+[22m[2mrecords observable error status when recovery throws an unexpected exception
+[22m[39m{"ts":"2026-11-29T14:37:47.410Z","level":"error","msg":"Startup recovery encountered a critical 
+failure","meta":{"error":"SQLITE_CORRUPT: simulated database failure"}}
+
+[90mstdout[2m | tests/startup-recovery.test.ts[2m > [22m[2mPhase 0B: Startup Recovery & Lease Hygiene[2m > [22m[2mmarks runs with malformed checkpoint data as FAILED instead of silently dropping them
+[22m[39m{"ts":"2026-11-29T14:37:47.416Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:47.416Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+[90mstderr[2m | tests/startup-recovery.test.ts[2m > [22m[2mPhase 0B: Startup Recovery & Lease Hygiene[2m > 
+[22m[2mmarks runs with malformed checkpoint data as FAILED instead of silently dropping them
+[22m[39m{"ts":"2026-11-29T14:37:47.422Z","level":"error","msg":"Startup recovery found malformed 
+checkpoint","meta":{"researchId":"res_corrupt_cp","state":"EXTRACTING","error":"Malformed checkpoint JSON: Expected 
+property name or '}' in JSON at position 1 (line 1 column 2)"}}
+
+[90mstdout[2m | tests/startup-recovery.test.ts[2m > [22m[2mPhase 0B: Startup Recovery & Lease Hygiene[2m > [22m[2mdoes not touch active leases or already terminal runs, and finalizes cancelRequested runs
+[22m[39m{"ts":"2026-11-29T14:37:47.430Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:47.431Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+[90mstdout[2m | tests/startup-recovery.test.ts[2m > [22m[2mPhase 0B: Startup Recovery & Lease Hygiene[2m > [22m[2mstops infinite retry loops after maximum startup recovery attempts
+[22m[39m{"ts":"2026-11-29T14:37:47.439Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:47.439Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+[90mstderr[2m | tests/startup-recovery.test.ts[2m > [22m[2mPhase 0B: Startup Recovery & Lease Hygiene[2m > 
+[22m[2mstops infinite retry loops after maximum startup recovery attempts
+[22m[39m{"ts":"2026-11-29T14:37:47.441Z","level":"error","msg":"Startup recovery limit 
+exceeded","meta":{"researchId":"res_loop_1","state":"SEARCHING","attempts":2}}
+
+ [32m✓[39m tests/startup-recovery.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 261[2mms[22m[39m
+[90mstdout[2m | tests/worker-and-sse.test.ts[2m > [22m[2mSQLite Persistence, Orchestrator State Machine, Cancellation & API Routes[2m > [22m[2menforces permitted state transitions and prevents duplicate job leasing
+[22m[39m{"ts":"2026-11-29T14:37:47.955Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:47.961Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+[90mstdout[2m | tests/worker-and-sse.test.ts[2m > [22m[2mSQLite Persistence, Orchestrator State Machine, Cancellation & API Routes[2m > [22m[2mexecutes mocked end-to-end Deep Research orchestrator and persists sources, evidence, claims, checkpoint, and report
+[22m[39m{"ts":"2026-11-29T14:37:47.977Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:47.978Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+[90mstdout[2m | tests/worker-and-sse.test.ts[2m > [22m[2mSQLite Persistence, Orchestrator State Machine, Cancellation & API Routes[2m > [22m[2mexecutes mocked end-to-end Deep Research orchestrator and persists sources, evidence, claims, checkpoint, and report
+[22m[39m{"ts":"2026-11-29T14:37:48.099Z","level":"info","msg":"Research run finished","meta":{"researchId":"res_e2e_1","state":"PARTIAL","durationMs":108,"sources":1,"claims":1}}
+
+[90mstdout[2m | tests/worker-and-sse.test.ts[2m > [22m[2mSQLite Persistence, Orchestrator State Machine, Cancellation & API Routes[2m > [22m[2mhalts cleanly when cooperative cancellation is triggered
+[22m[39m{"ts":"2026-11-29T14:37:48.111Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:48.111Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+[90mstdout[2m | tests/worker-and-sse.test.ts[2m > [22m[2mSQLite Persistence, Orchestrator State Machine, Cancellation & API Routes[2m > [22m[2mvalidates POST /api/research 400 and 503 responses and GET /api/health
+[22m[39m{"ts":"2026-11-29T14:37:48.122Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:48.123Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+ [32m✓[39m tests/worker-and-sse.test.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 316[2mms[22m[39m
+[90mstdout[2m | tests/pdf-and-academic.test.ts[2m > [22m[2mRemote PDF Extraction, Academic APIs & Controlled Benchmark Harness[2m > [22m[2mexecutes the controlled 9-case research benchmark suite deterministically
+[22m[39m{"ts":"2026-11-29T14:37:50.217Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:50.222Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+[90mstdout[2m | tests/pdf-and-academic.test.ts[2m > [22m[2mRemote PDF Extraction, Academic APIs & Controlled Benchmark Harness[2m > [22m[2mexecutes the controlled 9-case research benchmark suite deterministically
+[22m[39m{"ts":"2026-11-29T14:37:50.361Z","level":"info","msg":"Research run finished","meta":{"researchId":"bench_tech-1_9035c9","state":"PARTIAL","durationMs":128,"sources":1,"claims":1}}
+
+[90mstdout[2m | tests/pdf-and-academic.test.ts[2m > [22m[2mRemote PDF Extraction, Academic APIs & Controlled Benchmark Harness[2m > [22m[2mexecutes the controlled 9-case research benchmark suite deterministically
+[22m[39m{"ts":"2026-11-29T14:37:50.486Z","level":"info","msg":"Research run finished","meta":{"researchId":"bench_comp-1_de57f7","state":"PARTIAL","durationMs":112,"sources":2,"claims":2}}
+
+[90mstdout[2m | tests/context-and-streaming.test.ts[2m > [22m[2mPhase 0I & 0J: Context Budget, PDF Truncation Disclosure & SSE Streaming[2m > [22m[2mparses chunked SSE streams, multi-event chunks, partial boundaries, and deduplicates seq IDs
+[22m[39m{"ts":"2026-11-29T14:37:50.530Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:50.531Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+[90mstdout[2m | tests/pdf-and-academic.test.ts[2m > [22m[2mRemote PDF Extraction, Academic APIs & Controlled Benchmark Harness[2m > [22m[2mexecutes the controlled 9-case research benchmark suite deterministically
+[22m[39m{"ts":"2026-11-29T14:37:50.533Z","level":"info","msg":"Research run finished","meta":{"researchId":"bench_sci-1_ed0c79","state":"PARTIAL","durationMs":44,"sources":1,"claims":1}}
+
+[90mstdout[2m | tests/security-routes.test.ts[2m > [22m[2mPhase 0N: Route Enumeration, Proxy Default-Deny, CSRF & Persistent Rate Limiting[2m > [22m[2menumerates all API route files and verifies explicit classification and auth guards
+[22m[39m{"ts":"2026-11-29T14:37:50.552Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:50.555Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+[90mstdout[2m | tests/pdf-and-academic.test.ts[2m > [22m[2mRemote PDF Extraction, Academic APIs & Controlled Benchmark Harness[2m > [22m[2mexecutes the controlled 9-case research benchmark suite deterministically
+[22m[39m{"ts":"2026-11-29T14:37:50.591Z","level":"info","msg":"Research run finished","meta":{"researchId":"bench_curr-1_64ad04","state":"PARTIAL","durationMs":57,"sources":1,"claims":1}}
+
+[90mstdout[2m | tests/security-routes.test.ts[2m > [22m[2mPhase 0N: Route Enumeration, Proxy Default-Deny, CSRF & Persistent Rate Limiting[2m > [22m[2menforces default-deny and cross-origin rejection in Next.js 16 proxy.ts
+[22m[39m{"ts":"2026-11-29T14:37:50.590Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:50.592Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+[90mstdout[2m | tests/context-and-streaming.test.ts[2m > [22m[2mPhase 0I & 0J: Context Budget, PDF Truncation Disclosure & SSE Streaming[2m > [22m[2menforces persist-before-emit and notifies subscribers if DB persistence fails
+[22m[39m{"ts":"2026-11-29T14:37:50.608Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:50.609Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+[90mstderr[2m | tests/context-and-streaming.test.ts[2m > [22m[2mPhase 0I & 0J: Context Budget, PDF Truncation 
+Disclosure & SSE Streaming[2m > [22m[2menforces persist-before-emit and notifies subscribers if DB persistence fails
+[22m[39m{"ts":"2026-11-29T14:37:50.617Z","level":"error","msg":"Failed to persist research event before 
+emit","meta":{"researchId":"res_evt_1","type":"plan","error":"DISK_FULL"}}
+
+[90mstdout[2m | tests/security-routes.test.ts[2m > [22m[2mPhase 0N: Route Enumeration, Proxy Default-Deny, CSRF & Persistent Rate Limiting[2m > [22m[2mrejects missing and invalid credentials across all protected research routes and enforces cross-origin checks
+[22m[39m{"ts":"2026-11-29T14:37:50.636Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:50.637Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+[90mstdout[2m | tests/context-and-streaming.test.ts[2m > [22m[2mPhase 0I & 0J: Context Budget, PDF Truncation Disclosure & SSE Streaming[2m > [22m[2mreplays missed events on Last-Event-ID reconnect and delivers terminal state cleanly
+[22m[39m{"ts":"2026-11-29T14:37:50.637Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:50.638Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+[90mstdout[2m | tests/pdf-and-academic.test.ts[2m > [22m[2mRemote PDF Extraction, Academic APIs & Controlled Benchmark Harness[2m > [22m[2mexecutes the controlled 9-case research benchmark suite deterministically
+[22m[39m{"ts":"2026-11-29T14:37:50.664Z","level":"info","msg":"Research run finished","meta":{"researchId":"bench_num-1_a96239","state":"PARTIAL","durationMs":49,"sources":1,"claims":1}}
+
+[90mstdout[2m | tests/security-hardening.test.ts[2m > [22m[2mSecurity Hardening: Session Isolation, Operator Auth & Egress Proxy[2m > [22m[2mprevents cross-session access to private research jobs
+[22m[39m{"ts":"2026-11-29T14:37:50.711Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:50.714Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+[90mstdout[2m | tests/security-routes.test.ts[2m > [22m[2mPhase 0N: Route Enumeration, Proxy Default-Deny, CSRF & Persistent Rate Limiting[2m > [22m[2mpersists rate limit counters in SQLite across repository reloads and enforces auth lockout
+[22m[39m{"ts":"2026-11-29T14:37:50.721Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:50.723Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+[90mstdout[2m | tests/pdf-and-academic.test.ts[2m > [22m[2mRemote PDF Extraction, Academic APIs & Controlled Benchmark Harness[2m > [22m[2mexecutes the controlled 9-case research benchmark suite deterministically
+[22m[39m{"ts":"2026-11-29T14:37:50.731Z","level":"info","msg":"Research run finished","meta":{"researchId":"bench_conf-1_487b47","state":"PARTIAL","durationMs":63,"sources":2,"claims":2}}
+
+[90mstdout[2m | tests/security-hardening.test.ts[2m > [22m[2mSecurity Hardening: Session Isolation, Operator Auth & Egress Proxy[2m > [22m[2mauthenticates operator via POST /api/auth/session with HttpOnly cookie and fails on bad secret
+[22m[39m{"ts":"2026-11-29T14:37:50.735Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:50.736Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+[90mstdout[2m | tests/pdf-and-academic.test.ts[2m > [22m[2mRemote PDF Extraction, Academic APIs & Controlled Benchmark Harness[2m > [22m[2mexecutes the controlled 9-case research benchmark suite deterministically
+[22m[39m{"ts":"2026-11-29T14:37:50.762Z","level":"info","msg":"Research run finished","meta":{"researchId":"bench_insuff-1_e355d0","state":"PARTIAL","durationMs":29,"sources":0,"claims":0}}
+
+[90mstdout[2m | tests/security-hardening.test.ts[2m > [22m[2mSecurity Hardening: Session Isolation, Operator Auth & Egress Proxy[2m > [22m[2mroutes non-browser outbound HTTP fetches through configured egress proxy
+[22m[39m{"ts":"2026-11-29T14:37:50.768Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:50.770Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+[90mstdout[2m | tests/pdf-and-academic.test.ts[2m > [22m[2mRemote PDF Extraction, Academic APIs & Controlled Benchmark Harness[2m > [22m[2mexecutes the controlled 9-case research benchmark suite deterministically
+[22m[39m{"ts":"2026-11-29T14:37:50.815Z","level":"info","msg":"Research run finished","meta":{"researchId":"bench_pos-tech-1_ab23d0","state":"COMPLETED","durationMs":52,"sources":1,"claims":1}}
+
+[90mstdout[2m | tests/pdf-and-academic.test.ts[2m > [22m[2mRemote PDF Extraction, Academic APIs & Controlled Benchmark Harness[2m > [22m[2mexecutes the controlled 9-case research benchmark suite deterministically
+[22m[39m{"ts":"2026-11-29T14:37:50.843Z","level":"info","msg":"Research run finished","meta":{"researchId":"bench_pos-comp-1_169786","state":"COMPLETED","durationMs":23,"sources":2,"claims":2}}
+
+ [32m✓[39m tests/pdf-and-academic.test.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 6346[2mms[22m[39m
+   [33m[2m✓[22m[39m Remote PDF Extraction, Academic APIs & Controlled Benchmark Harness[2m > [22mparses valid remote PDF buffers with page provenance and rejects invalid signatures [33m 5656[2mms[22m[39m
+   [33m[2m✓[22m[39m Remote PDF Extraction, Academic APIs & Controlled Benchmark Harness[2m > [22mexecutes the controlled 9-case research benchmark suite deterministically [33m 656[2mms[22m[39m
+[90mstdout[2m | tests/security-hardening.test.ts[2m > [22m[2mSecurity Hardening: Session Isolation, Operator Auth & Egress Proxy[2m > [22m[2mdoes not leak filesystem database paths in GET /api/health
+[22m[39m{"ts":"2026-11-29T14:37:50.877Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:50.877Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+ [32m✓[39m tests/context-and-streaming.test.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 5958[2mms[22m[39m
+   [33m[2m✓[22m[39m Phase 0I & 0J: Context Budget, PDF Truncation Disclosure & SSE Streaming[2m > [22mdiscloses oversized attachments, long conversation omissions, and source competition [33m 418[2mms[22m[39m
+   [33m[2m✓[22m[39m Phase 0I & 0J: Context Budget, PDF Truncation Disclosure & SSE Streaming[2m > [22mdiscloses PDF page truncation clearly when exceeding 40 pages [33m 5119[2mms[22m[39m
+ [32m✓[39m tests/security-hardening.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 243[2mms[22m[39m
+[90mstdout[2m | tests/health-and-providers.test.ts[2m > [22m[2mPhase 0C & 0D: Capability-Aware Health & AI Provider Error Taxonomy[2m > [22m[2mredacts internal health details for unauthenticated HTTP requests while exposing full posture to authenticated operators
+[22m[39m{"ts":"2026-11-29T14:37:51.380Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:51.383Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+[90mstdout[2m | tests/health-and-providers.test.ts[2m > [22m[2mPhase 0C & 0D: Capability-Aware Health & AI Provider Error Taxonomy[2m > [22m[2mreports 503 unhealthy when startup recovery failed or database is closed
+[22m[39m{"ts":"2026-11-29T14:37:51.553Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:51.553Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+[90mstdout[2m | tests/health-and-providers.test.ts[2m > [22m[2mPhase 0C & 0D: Capability-Aware Health & AI Provider Error Taxonomy[2m > [22m[2mclassifies NVIDIA 401, 404, 400 context overflow, and stream error payloads accurately without retrying non-retryable failures
+[22m[39m{"ts":"2026-11-29T14:37:51.578Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:51.579Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+[90mstdout[2m | tests/health-and-providers.test.ts[2m > [22m[2mPhase 0C & 0D: Capability-Aware Health & AI Provider Error Taxonomy[2m > [22m[2mrotates free OpenRouter models on 429, distinguishes billing/quota exhaustion, and never escalates to paid models by default
+[22m[39m{"ts":"2026-11-29T14:37:51.598Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:51.600Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+[90mstdout[2m | tests/health-and-providers.test.ts[2m > [22m[2mPhase 0C & 0D: Capability-Aware Health & AI Provider Error Taxonomy[2m > [22m[2mdetects interrupted SSE streams and embedded SSE error objects, and aborts retries on cancellation
+[22m[39m{"ts":"2026-11-29T14:37:51.617Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:51.620Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+ [32m✓[39m tests/health-and-providers.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 285[2mms[22m[39m
+[90mstdout[2m | tests/shutdown-and-isolation.test.ts[2m > [22m[2mPhase 0.5: Graceful Shutdown, Idempotency Recovery & PDF Worker Isolation[2m > [22m[2mdistinguishes server shutdown abort from user cancellation and blocks new jobs cleanly
+[22m[39m{"ts":"2026-11-29T14:37:51.966Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:51.974Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+{"ts":"2026-11-29T14:37:51.978Z","level":"info","msg":"Graceful shutdown complete","meta":{"signal":"SIGTERM","activeAtStart":0,"timedOut":false,"elapsedMs":2,"repositoryClosed":true}}
+
+[90mstderr[2m | tests/shutdown-and-isolation.test.ts[2m > [22m[2mPhase 0.5: Graceful Shutdown, Idempotency 
+Recovery & PDF Worker Isolation[2m > [22m[2mdistinguishes server shutdown abort from user cancellation and blocks 
+new jobs cleanly
+[22m[39m{"ts":"2026-11-29T14:37:51.976Z","level":"warn","msg":"Graceful shutdown 
+initiated","meta":{"signal":"SIGTERM","activeJobs":0,"timeoutMs":500}}
+
+[90mstdout[2m | tests/security-routes.test.ts[2m > [22m[2mPhase 0N: Route Enumeration, Proxy Default-Deny, CSRF & Persistent Rate Limiting[2m > [22m[2mpersists rate limit counters in SQLite across repository reloads and enforces auth lockout
+[22m[39m{"ts":"2026-11-29T14:37:52.114Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:52.176Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+[90mstdout[2m | tests/security-routes.test.ts[2m > [22m[2mPhase 0N: Route Enumeration, Proxy Default-Deny, CSRF & Persistent Rate Limiting[2m > [22m[2mredacts sensitive query, quote, and nested secret keys below debug level
+[22m[39m{"ts":"2026-11-29T14:37:52.354Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:52.355Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+
+ [32m✓[39m tests/security-routes.test.ts [2m([22m[2m5 tests[22m[2m)[22m[33m 1834[2mms[22m[39m
+   [33m[2m✓[22m[39m Phase 0N: Route Enumeration, Proxy Default-Deny, CSRF & Persistent Rate Limiting[2m > [22mpersists rate limit counters in SQLite across repository reloads and enforces auth lockout [33m 1636[2mms[22m[39m
+ [32m✓[39m tests/security.test.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 1352[2mms[22m[39m
+   [33m[2m✓[22m[39m Security: SSRF, Access Control, Rate Limit & Prompt Injection[2m > [22menforces fail-closed auth in production and rate-limits excessive requests [33m 1263[2mms[22m[39m
+[90mstdout[2m | tests/shutdown-and-isolation.test.ts[2m > [22m[2mPhase 0.5: Graceful Shutdown, Idempotency Recovery & PDF Worker Isolation[2m > [22m[2mhandles reused idempotency keys without UNIQUE constraint crashes when prior run is terminal or stale
+[22m[39m{"ts":"2026-11-29T14:37:52.444Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":1,"name":"baseline_research_schema"}}
+{"ts":"2026-11-29T14:37:52.447Z","level":"info","msg":"Applied SQLite schema migration","meta":{"version":2,"name":"persistent_rate_limits"}}
+{"ts":"2026-11-29T14:37:52.556Z","level":"info","msg":"Recovering stale research run from checkpoint","meta":{"researchId":"res_stale_idem","state":"PLANNING","attempt":1}}
+
+[90mstderr[2m | tests/shutdown-and-isolation.test.ts[2m > [22m[2mPhase 0.5: Graceful Shutdown, Idempotency 
+Recovery & PDF Worker Isolation[2m > [22m[2mhandles reused idempotency keys without UNIQUE constraint crashes when 
+prior run is terminal or stale
+[22m[39m{"ts":"2026-11-29T14:37:52.772Z","level":"warn","msg":"Graceful shutdown 
+initiated","meta":{"signal":"SIGINT","activeJobs":1,"timeoutMs":2500}}
+{"ts":"2026-11-29T14:37:54.107Z","level":"warn","msg":"Research run paused cleanly for graceful 
+shutdown","meta":{"researchId":"res_stale_idem","state":"PLANNING"}}
+
+[90mstderr[2m | tests/shutdown-and-isolation.test.ts[2m > [22m[2mPhase 0.5: Graceful Shutdown, Idempotency 
+Recovery & PDF Worker Isolation[2m > [22m[2mhandles reused idempotency keys without UNIQUE constraint crashes when 
+prior run is terminal or stale
+[22m[39m{"ts":"2026-11-29T14:37:54.122Z","level":"warn","msg":"Background research job 
+terminated","meta":{"researchId":"res_stale_idem","reason":"Server shutting down; checkpoint saved for recovery"}}
+
+[90mstdout[2m | tests/shutdown-and-isolation.test.ts[2m > [22m[2mPhase 0.5: Graceful Shutdown, Idempotency Recovery & PDF Worker Isolation[2m > [22m[2mhandles reused idempotency keys without UNIQUE constraint crashes when prior run is terminal or stale
+[22m[39m{"ts":"2026-11-29T14:37:54.142Z","level":"info","msg":"Graceful shutdown complete","meta":{"signal":"SIGINT","activeAtStart":1,"timedOut":false,"elapsedMs":1369,"repositoryClosed":true}}
+
+ [32m✓[39m tests/file-safety.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 103[2mms[22m[39m
+ [32m✓[39m tests/shutdown-and-isolation.test.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 4351[2mms[22m[39m
+   [33m[2m✓[22m[39m Phase 0.5: Graceful Shutdown, Idempotency Recovery & PDF Worker Isolation[2m > [22mhandles reused idempotency keys without UNIQUE constraint crashes when prior run is terminal or stale [33m 2172[2mms[22m[39m
+   [33m[2m✓[22m[39m Phase 0.5: Graceful Shutdown, Idempotency Recovery & PDF Worker Isolation[2m > [22mextracts multi-page PDF inside isolated Node worker thread and terminates on tight timeout [33m 2090[2mms[22m[39m
+ [32m✓[39m tests/citations.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 13[2mms[22m[39m
+ [32m✓[39m tests/verification-adversarial.test.ts [2m([22m[2m30 tests[22m[2m)[22m[32m 71[2mms[22m[39m
+ [32m✓[39m tests/engine.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 28[2mms[22m[39m
+ [32m✓[39m tests/frontend-regression.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m tests/budget.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m tests/diagnostics-and-planning.test.ts [2m([22m[2m3 tests[22m[2m)[22m[33m 1336[2mms[22m[39m
+   [33m[2m✓[22m[39m Phase 0.5: Strict Diagnostics CLI, Opt-in Live Gate & Planning Workflow[2m > [22msupports informational mode (exit 0) and fails closed under --strict when research infra is down [33m 1191[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m21 passed[39m[22m[90m (21)[39m
+[2m      Tests [22m [1m[32m119 passed[39m[22m[90m (119)[39m
+[2m   Start at [22m 06:37:37
+[2m   Duration [22m 20.01s[2m (transform 6.54s, setup 0ms, collect 52.13s, tests 29.17s, environment 21ms, prepare 24.09s)[22m
+

@@ -1,0 +1,26 @@
+﻿
+> research-agent@0.1.0 infra:check
+> node scripts/infra.mjs check
+
+{
+  "platform": "win32",
+  "composeFileExists": true,
+  "dockerCliAvailable": false,
+  "dockerDaemonRunning": false,
+  "dockerComposeAvailable": false,
+  "composeConfigValid": false,
+  "portsOpen": {
+    "searxng8080": false,
+    "crawl4ai11235": false,
+    "squid3128": false
+  },
+  "wslStatus": "installed"
+}
+node.exe : Infrastructure check: Docker Engine / Docker Compose is unavailable. Install and start Docker Desktop (or 
+Linux Docker) to run SearXNG, Crawl4AI, and Squid.
+At line:1 char:1
++ & "C:\Program Files\nodejs/node.exe" "C:\Program Files\nodejs/node_mo ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Infrastructure ...4AI, and Squid.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
