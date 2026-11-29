@@ -105,11 +105,11 @@ function runWorkerPdfParse(
 ): Promise<WorkerPdfOutput> {
   const resolvedScript =
     workerScriptPath ??
-    path.resolve(/*turbopackIgnore: true*/ process.cwd(), "lib", "engine", "fetch", "pdf-worker-script.mjs");
+    [process.cwd(), "lib", "engine", "fetch", "pdf-worker-script.mjs"].join(path.sep);
 
   return new Promise<WorkerPdfOutput>((resolve, reject) => {
     const copied = Uint8Array.from(buffer);
-    const worker = new Worker(resolvedScript, {
+    const worker = new Worker(/*turbopackIgnore: true*/ resolvedScript, {
       workerData: { buffer: copied, maxPages },
       resourceLimits: {
         maxOldGenerationSizeMb: 256,

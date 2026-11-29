@@ -29,10 +29,7 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   output: "standalone",
-  serverExternalPackages: ["node:sqlite"],
-  outputFileTracingIncludes: {
-    "/api/**": ["./lib/engine/fetch/pdf-worker-script.mjs"],
-  },
+  serverExternalPackages: ["node:sqlite", "pdfjs-dist"],
   turbopack: {
     root: path.resolve(__dirname),
   },

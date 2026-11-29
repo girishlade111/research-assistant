@@ -6,3 +6,47 @@
 - Environments: .env.local, .env
 
   Creating an optimized production build ...
+node.exe : (node:20108) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` 
+instead.
+At line:1 char:1
++ & "C:\Program Files\nodejs/node.exe" "C:\Program Files\nodejs/node_mo ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ((node:20108) [D...oks()` instead.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+(Use `node --trace-deprecation ...` to show where the warning was created)
+✓ Compiled successfully in 15.8s
+  Running TypeScript ...
+  Finished TypeScript in 19.0s ...
+  Collecting page data using 7 workers ...
+  Generating static pages using 7 workers (0/7) ...
+  Generating static pages using 7 workers (1/7) 
+  Generating static pages using 7 workers (3/7) 
+  Generating static pages using 7 workers (5/7) 
+✓ Generating static pages using 7 workers (7/7) in 410ms
+  Finalizing page optimization ...
+
+Route (app)
+┌ ○ /
+├ ○ /_not-found
+├ ○ /about-us
+├ ƒ /api/auth/session
+├ ƒ /api/health
+├ ƒ /api/research
+├ ƒ /api/research/[id]
+├ ƒ /api/research/[id]/cancel
+├ ƒ /api/research/[id]/report
+├ ƒ /api/research/[id]/resume
+├ ƒ /api/research/[id]/sources
+├ ƒ /api/research/[id]/stream
+├ ƒ /api/research/history
+├ ○ /icon.svg
+├ ○ /privacy-policy
+└ ○ /terms-and-conditions
+
+
+ƒ Proxy (Middleware)
+
+○  (Static)   prerendered as static content
+ƒ  (Dynamic)  server-rendered on demand
+

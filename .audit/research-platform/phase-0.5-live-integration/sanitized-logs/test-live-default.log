@@ -1,0 +1,8 @@
+﻿
+> research-agent@0.1.0 test:live
+> node scripts/live-integration.mjs
+
+{
+  "status": "BLOCKED",
+  "reason": "Opt-in harness disabled by default. Set LIVE_TEST_AUTHORIZED=true with explicit approval before running external/billable smoke checks."
+}

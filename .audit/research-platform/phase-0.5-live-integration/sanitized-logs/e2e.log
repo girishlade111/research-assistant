@@ -1,0 +1,14 @@
+﻿
+> research-agent@0.1.0 test:e2e
+> node scripts/browser-e2e.mjs
+
+TITLE: ResAgent: AI Research Assistant CONSOLE_ERRS: [] PAGE_ERRS: [] CSP: []
+node.exe : Warning: UnknownErrorException: Ensure that the `standardFontDataUrl` API parameter is provided.
+At line:1 char:1
++ & "C:\Program Files\nodejs/node.exe" "C:\Program Files\nodejs/node_mo ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Warning: Unknow...er is provided.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+Warning: UnknownErrorException: Ensure that the `standardFontDataUrl` API parameter is provided.
+{"e2ePassed":true,"consoleErrorsCount":1,"pageErrorsCount":0,"cspViolationsCount":0,"mobileHorizontalOverflow":false}
