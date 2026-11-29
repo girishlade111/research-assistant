@@ -1,0 +1,74 @@
+flowchart TB
+  subgraph Stage1["1 · Intake"]
+    S1A["Zod request validation"]
+    S1B["Attachment parse<br/>pdf · docx · csv · txt · image OCR"]
+    S1C["Mode + budget selection"]
+  end
+
+  subgraph Stage2["2 · Intent & Planning"]
+    S2A["Deterministic intent classifier"]
+    S2B["Optional AI enrichment<br/>(low-cost model)"]
+    S2C["Sub-question decomposition<br/>Zod-validated"]
+    S2D["Deterministic fallback plan"]
+  end
+
+  subgraph Stage3["3 · Discovery"]
+    S3A["SearXNG metasearch"]
+    S3B["arXiv · Crossref · OpenAlex"]
+    S3C["URL canonicalisation"]
+    S3D["Dedupe + multi-signal rank"]
+  end
+
+  subgraph Stage4["4 · Acquisition"]
+    S4A["SSRF / DNS-rebinding gate"]
+    S4B["robots.txt check"]
+    S4C["Per-domain rate limit"]
+    S4D["Crawl4AI fetch via Squid"]
+  end
+
+  subgraph Stage5["5 · Evidence"]
+    S5A["Passage chunking"]
+    S5B["Verbatim quote extraction"]
+    S5C["Quote containment check"]
+  end
+
+  subgraph Stage6["6 · Claims"]
+    S6A["LLM claim extraction"]
+    S6B["Claim dedupe"]
+    S6C["5-gram shingle<br/>source independence"]
+  end
+
+  subgraph Stage7["7 · Verification"]
+    S7A["L1 structural integrity"]
+    S7B["L2 quote + unit containment"]
+    S7C["L3 bounded semantic"]
+    S7D["Categorical credibility"]
+    S7E["Cross-claim contradictions"]
+  end
+
+  subgraph Stage8["8 · Synthesis"]
+    S8A["Grounded report generation"]
+    S8B["Programmatic bibliography"]
+    S8C["Post-generation citation validation"]
+    S8D["Fail-closed quality gate"]
+  end
+
+  S1A --> S1B --> S1C --> S2A
+  S2A --> S2B --> S2C
+  S2A -.->|AI unavailable| S2D
+  S2C --> S3A
+  S2D --> S3A
+  S3A --> S3B --> S3C --> S3D --> S4A
+  S4A --> S4B --> S4C --> S4D --> S5A
+  S5A --> S5B --> S5C --> S6A
+  S6A --> S6B --> S6C --> S7A
+  S7A --> S7B --> S7C --> S7D --> S7E
+  S7E --> LOOP{"coverage / budget"}
+  LOOP -->|continue| S3A
+  LOOP -->|stop| S8A
+  S8A --> S8B --> S8C --> S8D
+
+  style S4A fill:#d3f9d8,stroke:#2b8a3e
+  style S7B fill:#d3f9d8,stroke:#2b8a3e
+  style S8D fill:#d0ebff,stroke:#1864ab
+  style S2D fill:#fff3bf,stroke:#e67700

@@ -1,0 +1,113 @@
+{
+  "effortScale": { "XS": "<30 min", "S": "half day", "M": "1-2 days", "L": "3-5 days", "XL": ">1 week" },
+  "waves": [
+    {
+      "wave": 0,
+      "name": "Stop the bleeding",
+      "timeframe": "this week",
+      "items": [
+        { "id": "R1", "title": "Make startup recovery fail loudly", "fixes": ["BUG-001"], "files": ["instrumentation.ts"], "effort": "S" },
+        { "id": "R5", "title": "Fix dependabot.yml", "fixes": ["BUG-006"], "files": [".github/dependabot.yml"], "effort": "XS" },
+        { "id": "R7", "title": "Correct documentation to match code", "fixes": ["BUG-009"], "files": ["README.md", "SKILLS.md", "PROJECT-CONTEXT.md", "docs/wiki/Agent-Fleet.md", "mcp-tools.md"], "effort": "S" },
+        { "id": "R14", "title": "Repository hygiene sweep", "fixes": ["BUG-007", "BUG-012", "BUG-013"], "files": ["package.json", ".gitignore"], "effort": "XS" }
+      ]
+    },
+    {
+      "wave": 1,
+      "name": "Data durability",
+      "timeframe": "2 weeks",
+      "items": [
+        { "id": "R4", "title": "Schema migrations with PRAGMA user_version", "fixes": ["BUG-005"], "files": ["lib/engine/run/store.ts"], "effort": "M" },
+        { "id": "R20", "title": "Backup and restore script plus drill", "fixes": ["BUG-022"], "files": ["scripts/backup.mjs", "compose.yml"], "effort": "S" },
+        { "id": "R18", "title": "Archive before retention delete", "fixes": ["BUG-020"], "files": ["lib/engine/run/store.ts"], "effort": "S" },
+        { "id": "R10", "title": "Pin Node major and add DB smoke test", "fixes": ["BUG-011"], "files": ["Dockerfile", ".nvmrc", "package.json"], "effort": "S" },
+        { "id": "R40", "title": "Atomic daily cap increments", "fixes": ["BUG-042"], "files": ["lib/engine/run/store.ts"], "effort": "S" }
+      ]
+    },
+    {
+      "wave": 2,
+      "name": "Security hardening",
+      "timeframe": "weeks 2-4",
+      "items": [
+        { "id": "R11", "title": "Central default-deny auth middleware", "fixes": ["BUG-014", "BUG-031"], "files": ["middleware.ts"], "effort": "M" },
+        { "id": "R2", "title": "Nonce CSP, drop unsafe-eval", "fixes": ["BUG-002"], "files": ["next.config.ts", "middleware.ts"], "effort": "M" },
+        { "id": "R3", "title": "Persistent rate limiting with auth lockout", "fixes": ["BUG-003"], "files": ["lib/engine/security/access.ts"], "effort": "M" },
+        { "id": "R23", "title": "Image dimension cap before OCR", "fixes": ["BUG-025"], "files": ["lib/engine/file-parser.ts"], "effort": "S" },
+        { "id": "R24", "title": "Sandbox untrusted parsing in a worker thread", "fixes": ["BUG-026"], "files": ["lib/engine/parse-worker.ts"], "effort": "L" },
+        { "id": "R34", "title": "CSRF tokens on state-changing routes", "fixes": ["BUG-036"], "files": ["middleware.ts"], "effort": "S" },
+        { "id": "R16", "title": "Gate health detail behind auth", "fixes": ["BUG-018"], "files": ["app/api/health/route.ts"], "effort": "XS" }
+      ]
+    },
+    {
+      "wave": 3,
+      "name": "Correctness and trust",
+      "timeframe": "weeks 3-6",
+      "items": [
+        { "id": "R30", "title": "Adversarial citation test suite", "fixes": ["BUG-032"], "files": ["tests/verification-adversarial.test.ts"], "effort": "M", "priority": "highest test value" },
+        { "id": "R21", "title": "Reconcile attachment caps with context window", "fixes": ["BUG-023"], "files": ["lib/engine/api/validation.ts", "lib/engine/context-builder.ts"], "effort": "M" },
+        { "id": "R22", "title": "Disclose PDF truncation", "fixes": ["BUG-024"], "files": ["lib/engine/fetch/pdf-extractor.ts"], "effort": "S" },
+        { "id": "R25", "title": "Persist-before-emit for events", "fixes": ["BUG-027"], "files": ["lib/engine/run/events.ts"], "effort": "S" },
+        { "id": "R41", "title": "Conversation truncation signal", "fixes": ["BUG-043"], "files": ["lib/engine/context-builder.ts"], "effort": "S" },
+        { "id": "R27", "title": "Env schema validation at boot", "fixes": ["BUG-029"], "files": ["lib/engine/config-schema.ts"], "effort": "S" }
+      ]
+    },
+    {
+      "wave": 4,
+      "name": "Frontend and UX",
+      "timeframe": "weeks 4-8",
+      "items": [
+        { "id": "R8", "title": "Split the 1114-line page into hooks and components", "fixes": ["BUG-010"], "files": ["app/page.tsx"], "effort": "L" },
+        { "id": "R35", "title": "Surface resume and cancel in the UI", "fixes": ["BUG-037"], "files": ["app/page.tsx"], "effort": "S" },
+        { "id": "R28", "title": "Accessibility pass", "fixes": ["BUG-030"], "files": ["app/page.tsx", "app/globals.css"], "effort": "M" }
+      ]
+    },
+    {
+      "wave": 5,
+      "name": "Observability and testing",
+      "timeframe": "weeks 6-10",
+      "items": [
+        { "id": "R13", "title": "Derive metrics from existing tables", "fixes": ["BUG-017"], "files": ["scripts/metrics-report.mjs", "app/api/metrics/route.ts"], "effort": "M" },
+        { "id": "R6", "title": "Portable E2E in CI", "fixes": ["BUG-008"], "files": ["scripts/browser-e2e.mjs", ".github/workflows/ci.yml"], "effort": "M" },
+        { "id": "R29", "title": "Route-protection enumeration test", "fixes": ["BUG-031"], "files": ["tests/route-protection.test.ts"], "effort": "S" },
+        { "id": "R31", "title": "Coverage thresholds", "fixes": ["BUG-033"], "files": ["vitest.config.ts"], "effort": "XS" },
+        { "id": "R42", "title": "Wire the benchmark harness", "fixes": ["BUG-044"], "files": ["benchmark/harness.ts"], "effort": "M" }
+      ]
+    },
+    {
+      "wave": 6,
+      "name": "Performance and scale",
+      "timeframe": "weeks 8-14",
+      "items": [
+        { "id": "R19", "title": "Graceful shutdown on SIGTERM", "fixes": ["BUG-021"], "files": ["instrumentation.ts", "compose.yml"], "effort": "M" },
+        { "id": "R17", "title": "Separate the worker process", "fixes": ["BUG-019"], "files": ["worker/main.ts"], "effort": "XL", "blockedBy": "storage migration off SQLite" },
+        { "id": "R12", "title": "Provider circuit breaker and backoff", "fixes": ["BUG-015"], "files": ["lib/engine/providers/index.ts"], "effort": "M" },
+        { "id": "R26", "title": "Idempotent stage re-execution on resume", "fixes": ["BUG-028"], "files": ["lib/engine/orchestrator.ts"], "effort": "M" },
+        { "id": "R33", "title": "Paginate history", "fixes": ["BUG-035"], "files": ["app/api/research/history/route.ts"], "effort": "S" },
+        { "id": "R15", "title": "Shared search cache", "fixes": ["BUG-016"], "files": ["lib/engine/search/cache.ts"], "effort": "S", "deferred": true }
+      ]
+    },
+    {
+      "wave": 7,
+      "name": "Privacy and compliance",
+      "timeframe": "weeks 8-12",
+      "items": [
+        { "id": "R36", "title": "Disclose provider data flow", "fixes": ["BUG-038"], "files": ["app/page.tsx", "README.md"], "effort": "S" },
+        { "id": "R37", "title": "Reduce content logging verbosity", "fixes": ["BUG-039"], "files": ["lib/engine/logger.ts"], "effort": "XS" },
+        { "id": "R43", "title": "PII warning on attachment upload", "fixes": ["BUG-045"], "files": ["lib/engine/file-parser.ts"], "effort": "M" },
+        { "id": "R32", "title": "OpenAPI spec and contract test", "fixes": ["BUG-034"], "files": ["openapi.yaml"], "effort": "M" },
+        { "id": "R38", "title": "Supply-chain hardening (digest pin, SBOM, Trivy)", "fixes": ["BUG-040"], "files": ["Dockerfile", ".github/workflows/"], "effort": "S" }
+      ]
+    }
+  ],
+  "withdrawn": [
+    { "id": "R39", "was": "BUG-041", "reason": "research_events PRIMARY KEY (research_id, seq) already covers the replay query" }
+  ],
+  "doNotDo": [
+    "add a vector database or RAG",
+    "build an agent framework",
+    "move to Postgres before multi-instance is needed",
+    "add Sentry before fixing startup recovery",
+    "rewrite the UI framework",
+    "add Kubernetes"
+  ]
+}

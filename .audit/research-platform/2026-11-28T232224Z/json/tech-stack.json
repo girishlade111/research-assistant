@@ -1,0 +1,84 @@
+{
+  "runtime": {
+    "local": { "node": "v26.4.0", "npm": "11.17.0", "platform": "win32" },
+    "container": { "baseImage": "node:24-alpine", "digestPinned": false },
+    "types": { "package": "@types/node", "range": "^20" },
+    "skew": "three different Node majors in play (26 local / 24 container / 20 types)",
+    "enginesField": null,
+    "nvmrc": null
+  },
+  "framework": {
+    "next": { "version": "16.2.4", "router": "app", "bundler": "turbopack", "output": "standalone" },
+    "react": "19.2.4",
+    "reactDom": "19.2.4",
+    "typescript": "^5",
+    "tailwind": "^4"
+  },
+  "productionDependencies": [
+    { "name": "next", "version": "16.2.4", "risk": "low", "note": "exact pin" },
+    { "name": "react", "version": "19.2.4", "risk": "low", "note": "exact pin" },
+    { "name": "react-dom", "version": "19.2.4", "risk": "low", "note": "exact pin" },
+    { "name": "@base-ui/react", "version": "^1.4.0", "risk": "medium", "note": "young major" },
+    { "name": "zod", "version": "^4.6.7", "risk": "low" },
+    { "name": "react-markdown", "version": "^10.1.0", "risk": "low", "note": "no rehype-raw, HTML escaped" },
+    { "name": "remark-gfm", "version": "^4.0.1", "risk": "low" },
+    { "name": "pdfjs-dist", "version": "^5.6.205", "risk": "high", "note": "parses untrusted PDF - largest attack surface" },
+    { "name": "tesseract.js", "version": "^7.0.0", "risk": "medium", "note": "WASM and traineddata at runtime" },
+    { "name": "mammoth", "version": "^1.12.0", "risk": "medium", "note": "parses untrusted zip and XML" },
+    { "name": "papaparse", "version": "^5.5.3", "risk": "low" },
+    { "name": "jspdf", "version": "^4.2.1", "risk": "low", "note": "output only" },
+    { "name": "jspdf-autotable", "version": "^5.0.7", "risk": "low" },
+    { "name": "html-to-image", "version": "^1.11.13", "risk": "low" },
+    { "name": "framer-motion", "version": "^12.38.0", "risk": "low", "note": "bundle weight" },
+    { "name": "lucide-react", "version": "^1.8.0", "risk": "low" },
+    { "name": "class-variance-authority", "version": "*", "risk": "low" },
+    { "name": "clsx", "version": "*", "risk": "low" },
+    { "name": "tailwind-merge", "version": "*", "risk": "low" },
+    { "name": "tw-animate-css", "version": "*", "risk": "low" },
+    { "name": "shadcn", "version": "^4.2.0", "risk": "low", "note": "CLI in runtime deps - BUG-013" }
+  ],
+  "devDependencies": [
+    "@tailwindcss/postcss ^4",
+    "@types/node ^20",
+    "@types/papaparse",
+    "@types/react ^19",
+    "@types/react-dom ^19",
+    "eslint ^9",
+    "eslint-config-next 16.2.4",
+    "playwright-core ^1.65.1",
+    "tailwindcss ^4",
+    "typescript ^5",
+    "vitest ^3.2.7"
+  ],
+  "selfHostedServices": [
+    { "name": "SearXNG", "role": "metasearch", "composeService": "searxng" },
+    { "name": "Crawl4AI", "role": "page extraction", "composeService": "crawl4ai", "network": "research_internal" },
+    { "name": "Squid", "role": "crawler egress proxy", "composeService": "egress-proxy", "config": "infrastructure/security/crawler-egress-policy/squid.conf" }
+  ],
+  "externalProviders": [
+    { "name": "NVIDIA NIM", "role": "LLM", "tier": "free", "gate": "env API key" },
+    { "name": "OpenRouter", "role": "LLM fallback", "tier": "free models, rotating", "gate": "env API key" },
+    { "name": "arXiv", "role": "academic metadata", "tier": "public" },
+    { "name": "Crossref", "role": "academic metadata", "tier": "public" },
+    { "name": "OpenAlex", "role": "academic metadata", "tier": "public" }
+  ],
+  "persistence": {
+    "engine": "node:sqlite",
+    "experimental": true,
+    "file": "data/resagent.db",
+    "journalMode": "WAL",
+    "tables": 18,
+    "migrations": false,
+    "orm": null
+  },
+  "scripts": ["dev", "build", "start", "lint", "typecheck", "test", "test:watch"],
+  "supplyChain": {
+    "lockfile": "package-lock.json",
+    "lockfilePackages": 966,
+    "lockfileCommitted": true,
+    "dependabotConfigured": false,
+    "dependabotReason": "package-ecosystem is an empty string - BUG-006",
+    "sbom": false,
+    "imageScanning": false
+  }
+}

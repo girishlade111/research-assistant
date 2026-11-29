@@ -1,0 +1,51 @@
+{
+  "engine": "node:sqlite",
+  "file": "data/resagent.db",
+  "journalMode": "WAL",
+  "tableCount": 17,
+  "tableCountNote": "17 CREATE TABLE statements in lib/engine/run/store.ts:95-290",
+  "migrations": {
+    "framework": null,
+    "userVersion": false,
+    "orderedMigrationFiles": false,
+    "bug": "BUG-005"
+  },
+  "tables": [
+    { "name": "research_runs", "role": "root aggregate", "key": "id", "indexes": ["idx_runs_session_idemp (unique)", "idx_runs_session_created", "idx_runs_state"], "notes": "state column drives the 16-state FSM; created_at drives retention" },
+    { "name": "research_plans", "role": "planning output", "key": "research_id" },
+    { "name": "research_questions", "role": "sub-questions", "key": "research_id + ordinal" },
+    { "name": "search_queries", "role": "issued queries", "key": "research_id + id" },
+    { "name": "search_results", "role": "raw ranked results", "key": "id" },
+    { "name": "sources", "role": "canonical sources", "key": "id", "indexes": ["idx_sources_canonical (unique on research_id, canonical_url)"], "notes": "uniqueness enforces URL dedupe at the storage layer" },
+    { "name": "crawled_documents", "role": "page text incl. attachments", "key": "id", "indexes": ["idx_docs_research"] },
+    { "name": "evidence", "role": "verbatim quotes", "key": "id", "indexes": ["idx_evidence_research"] },
+    { "name": "claims", "role": "extracted claims", "key": "id", "indexes": ["idx_claims_research"] },
+    { "name": "claim_evidence", "role": "many-to-many claim to evidence", "key": "composite" },
+    { "name": "verification_results", "role": "per-layer verdicts", "key": "id" },
+    { "name": "contradictions", "role": "cross-claim conflicts", "key": "id" },
+    { "name": "research_events", "role": "SSE event log", "key": "PRIMARY KEY (research_id, seq)", "notes": "composite PK is the covering index for replay; no extra index needed" },
+    { "name": "research_checkpoints", "role": "resume state", "key": "research_id" },
+    { "name": "research_reports", "role": "final markdown", "key": "research_id" },
+    { "name": "budget_usage", "role": "per-run budget counters", "key": "research_id" },
+    { "name": "daily_usage", "role": "global daily caps", "key": "date_key", "notes": "atomic UPSERT increment; cap check is read-then-increment TOCTOU - BUG-042" }
+  ],
+  "foreignKeys": "ON DELETE CASCADE from research_runs to all child tables",
+  "retention": {
+    "envVar": "RESEARCH_RETENTION_DAYS",
+    "mechanism": "DELETE FROM research_runs WHERE created_at < cutoff AND state IN ('COMPLETED','PARTIAL','FAILED','CANCELLED')",
+    "archiveBeforeDelete": false,
+    "bug": "BUG-020"
+  },
+  "backup": {
+    "script": null,
+    "documented": false,
+    "bug": "BUG-022"
+  },
+  "encryptionAtRest": false,
+  "connectionModel": "single process, single connection, WAL",
+  "multiProcessSafe": false,
+  "notes": [
+    "SQLite cannot be shared between the API process and a separate worker process safely without a single-writer discipline",
+    "Moving the worker out of the HTTP event loop (BUG-019) therefore requires a storage change first"
+  ]
+}

@@ -1,0 +1,61 @@
+sequenceDiagram
+  autonumber
+  participant B as Browser
+  participant API as POST /api/research
+  participant SEC as access.ts
+  participant DB as SQLite
+  participant W as Worker
+  participant O as Orchestrator
+  participant SX as SearXNG
+  participant C4 as Crawl4AI
+  participant LLM as NVIDIA / OpenRouter
+
+  B->>API: multipart { query, mode, files[] }
+  API->>SEC: requireSession(req)
+  SEC-->>API: sessionId or 401
+  API->>SEC: enforceRateLimit(ip)
+  API->>API: Zod validate + file caps
+  Note over API: ≤8 files, ≤120k chars/file,<br/>≤300k total (exceeds 32k-token window)
+  API->>DB: INSERT research_runs (state=QUEUED)
+  API-->>B: SSE stream opens (id + heartbeat)
+  API->>W: enqueue run
+
+  W->>DB: acquire lease
+  W->>O: execute(runId)
+  O->>DB: checkpoint(QUEUED)
+
+  O->>LLM: intent classification (optional)
+  O->>LLM: plan sub-questions (Zod-validated)
+  O->>DB: persist plan + questions + checkpoint
+
+  loop bounded rounds (coverage stopping rules)
+    O->>SX: search sub-question
+    SX-->>O: ranked results
+    O->>O: canonicalise + dedupe + deterministic rank
+    O->>C4: crawl selected URLs
+    C4->>C4: SSRF gate, robots.txt, per-domain rate limit
+    C4-->>O: page text
+    O->>DB: persist sources + documents
+    O->>O: chunk passages, extract quotes
+    O->>DB: persist evidence
+    O->>LLM: extract claims
+    O->>O: 5-gram shingle independence clustering
+    O->>O: verify layer 1 (structural)
+    O->>O: verify layer 2 (quote + unit containment)
+    O->>LLM: verify layer 3 (bounded semantic)
+    O->>DB: persist claims + verification_results
+    O->>O: contradiction detection
+    O->>DB: persist contradictions
+    O-->>W: coverage check
+  end
+
+  O->>LLM: synthesise report from verified claims
+  O->>O: post-generation citation validation
+  O->>O: quality gate (COMPLETED needs full coverage + 0 invalid)
+  O->>DB: persist report + verdict
+  O->>DB: emit terminal event
+  W->>DB: release lease
+  DB-->>API: terminal event
+  API-->>B: SSE final event, stream closes
+
+  Note over B,DB: Reconnect: GET /:id/stream with Last-Event-ID<br/>replays from research_events by (research_id, seq)

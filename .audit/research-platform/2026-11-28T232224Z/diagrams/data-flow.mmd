@@ -1,0 +1,31 @@
+flowchart LR
+  Q["User query<br/>+ attachments"] --> VAL["Zod validation<br/>file caps"]
+  VAL --> PLAN["Intent + plan<br/>sub-questions"]
+  PLAN --> DISC["Discovery<br/>SearXNG + academic APIs"]
+  DISC --> CANON["Canonicalise · dedupe<br/>deterministic rank"]
+  CANON --> GATE{"SSRF gate<br/>scheme · host · port<br/>DNS rebinding · metadata"}
+  GATE -->|reject| DROP["Source dropped<br/>reason recorded"]
+  GATE -->|allow| FETCH["Crawl4AI via Squid<br/>robots.txt · rate limit"]
+  FETCH --> DOC["Document text<br/>+ attachment text"]
+  DOC --> CHUNK["Passage chunking"]
+  CHUNK --> QUOTE["Verbatim quote extraction"]
+  QUOTE --> EVID["Evidence registry<br/>char offsets preserved"]
+  EVID --> CLAIM["Claim extraction"]
+  CLAIM --> INDEP["5-gram shingle<br/>independence clustering"]
+  INDEP --> L1["L1 structural<br/>claim↔evidence exists"]
+  L1 --> L2["L2 containment<br/>quote verbatim + units"]
+  L2 --> L3["L3 bounded semantic<br/>support check"]
+  L3 --> CONTRA["Contradiction detection"]
+  CONTRA --> COV{"Coverage sufficient<br/>or budget exhausted?"}
+  COV -->|no, budget left| DISC
+  COV -->|yes| SYNTH["Grounded synthesis"]
+  SYNTH --> CITEVAL["Post-generation<br/>citation validation"]
+  CITEVAL --> GATE2{"Quality gate"}
+  GATE2 -->|full coverage<br/>0 invalid| DONE["COMPLETED"]
+  GATE2 -->|degraded| PART["PARTIAL"]
+  GATE2 -->|no content/evidence| FAIL["FAILED"]
+
+  style GATE fill:#d3f9d8,stroke:#2b8a3e
+  style L2 fill:#d3f9d8,stroke:#2b8a3e
+  style GATE2 fill:#d0ebff,stroke:#1864ab
+  style DROP fill:#ffe3e3,stroke:#c92a2a

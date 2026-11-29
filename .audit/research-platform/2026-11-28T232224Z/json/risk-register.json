@@ -1,0 +1,172 @@
+{
+  "scale": { "likelihood": ["rare", "unlikely", "possible", "likely", "almost-certain"], "impact": ["negligible", "minor", "moderate", "major", "severe"] },
+  "risks": [
+    {
+      "id": "RISK-01",
+      "title": "Total research-history loss on disk or host failure",
+      "likelihood": "possible",
+      "impact": "severe",
+      "score": 16,
+      "rating": "HIGH",
+      "mechanism": "Single plaintext SQLite file, no backup, no replication, no export path.",
+      "bugs": ["BUG-022", "BUG-020"],
+      "mitigation": "R20 backup + restore drill; R18 archive before delete."
+    },
+    {
+      "id": "RISK-02",
+      "title": "Schema evolution bricks existing databases",
+      "likelihood": "likely",
+      "impact": "major",
+      "score": 16,
+      "rating": "HIGH",
+      "mechanism": "No PRAGMA user_version and no migration runner. Any column change on a populated DB requires manual intervention.",
+      "bugs": ["BUG-005"],
+      "mitigation": "R4 ordered migrations, fail closed on unknown version."
+    },
+    {
+      "id": "RISK-03",
+      "title": "Silent stall: runs stuck in non-terminal state with no operator signal",
+      "likelihood": "possible",
+      "impact": "major",
+      "score": 12,
+      "rating": "HIGH",
+      "mechanism": "Startup recovery swallows failures; no metrics; no alerting.",
+      "bugs": ["BUG-001", "BUG-017"],
+      "mitigation": "R1 logged recovery surfaced in health; R13 metrics."
+    },
+    {
+      "id": "RISK-04",
+      "title": "Citation guarantee fails under adversarial input, undiscovered",
+      "likelihood": "possible",
+      "impact": "severe",
+      "score": 16,
+      "rating": "HIGH",
+      "mechanism": "Verification layers exist but are only tested on the happy path. No fabricated-quote, paraphrase, unit-swap, or negation cases.",
+      "bugs": ["BUG-032"],
+      "mitigation": "R30 adversarial suite; publish the results."
+    },
+    {
+      "id": "RISK-05",
+      "title": "Malicious upload takes down the server",
+      "likelihood": "unlikely",
+      "impact": "major",
+      "score": 8,
+      "rating": "MEDIUM",
+      "mechanism": "pdfjs / mammoth / tesseract parse untrusted files in the main process with no memory or time cap at the parser level. Image dimensions are unchecked.",
+      "bugs": ["BUG-025", "BUG-026"],
+      "mitigation": "R24 worker-thread sandbox with resource limits; R23 dimension cap."
+    },
+    {
+      "id": "RISK-06",
+      "title": "Reputation damage from documentation that describes a nonexistent product",
+      "likelihood": "likely",
+      "impact": "major",
+      "score": 16,
+      "rating": "HIGH",
+      "mechanism": "SKILLS.md and Agent-Fleet.md describe a 7-agent parallel fleet. No such code exists.",
+      "bugs": ["BUG-009"],
+      "mitigation": "R7 rewrite docs from config.ts."
+    },
+    {
+      "id": "RISK-07",
+      "title": "Free-tier provider exhaustion makes the product appear broken",
+      "likelihood": "likely",
+      "impact": "moderate",
+      "score": 12,
+      "rating": "MEDIUM",
+      "mechanism": "Default path is free NVIDIA NIM + rotating OpenRouter free models. Paid fallback is opt-in and off by default. Rate limits produce failures that look like bugs.",
+      "bugs": ["BUG-015"],
+      "mitigation": "R12 circuit breaker with visible provider health; document the tier."
+    },
+    {
+      "id": "RISK-08",
+      "title": "Silent answer degradation through truncation",
+      "likelihood": "likely",
+      "impact": "moderate",
+      "score": 12,
+      "rating": "MEDIUM",
+      "mechanism": "300k-char attachment budget against a 32k-token window; PDFs over 40 pages dropped; conversation turns dropped. None are surfaced.",
+      "bugs": ["BUG-023", "BUG-024", "BUG-043"],
+      "mitigation": "R21, R22, R41 — make every truncation visible."
+    },
+    {
+      "id": "RISK-09",
+      "title": "Unauthenticated access on a shared network",
+      "likelihood": "unlikely",
+      "impact": "major",
+      "score": 8,
+      "rating": "MEDIUM",
+      "mechanism": "One shared secret, no per-user identity, no middleware default-deny, in-memory rate limit resets on restart, no CSRF token.",
+      "bugs": ["BUG-003", "BUG-014", "BUG-036"],
+      "mitigation": "R11, R3, R34. Do not expose beyond a trusted network before these land."
+    },
+    {
+      "id": "RISK-10",
+      "title": "Supply-chain compromise goes unnoticed",
+      "likelihood": "unlikely",
+      "impact": "major",
+      "score": 8,
+      "rating": "MEDIUM",
+      "mechanism": "Dependabot config invalid, so 966 packages receive no automated security updates. No SBOM, no image scan, base image on a floating tag.",
+      "bugs": ["BUG-006", "BUG-040"],
+      "mitigation": "R5, R38."
+    },
+    {
+      "id": "RISK-11",
+      "title": "Replay gap after a DB write failure",
+      "likelihood": "rare",
+      "impact": "moderate",
+      "score": 6,
+      "rating": "LOW",
+      "mechanism": "Event persist and emit ordering is not proven; a client reconnecting with Last-Event-ID could skip an event.",
+      "bugs": ["BUG-027"],
+      "mitigation": "R25 persist-before-emit with gap detection."
+    },
+    {
+      "id": "RISK-12",
+      "title": "Confidential material sent to a free-tier LLM without disclosure",
+      "likelihood": "possible",
+      "impact": "major",
+      "score": 12,
+      "rating": "MEDIUM",
+      "mechanism": "Prompts containing query, quotes, and attachment excerpts leave to NVIDIA/OpenRouter. No UI disclosure. Free-tier retention terms unverified.",
+      "bugs": ["BUG-038", "BUG-045"],
+      "mitigation": "R36 disclosure at attachment time; document provider data policy."
+    },
+    {
+      "id": "RISK-13",
+      "title": "Single point of failure: worker shares the HTTP event loop",
+      "likelihood": "possible",
+      "impact": "moderate",
+      "score": 12,
+      "rating": "MEDIUM",
+      "mechanism": "A long crawl or heavy parse blocks request handling. No process separation.",
+      "bugs": ["BUG-019"],
+      "mitigation": "R17 after the storage migration; short-term, cap parse cost."
+    },
+    {
+      "id": "RISK-14",
+      "title": "Unreachable for assistive-technology users",
+      "likelihood": "almost-certain",
+      "impact": "moderate",
+      "score": 15,
+      "rating": "HIGH",
+      "mechanism": "Zero aria-live regions, zero prefers-reduced-motion handling, zero alt text, zero ARIA roles. Stage progress is visual only.",
+      "bugs": ["BUG-030"],
+      "mitigation": "R28."
+    },
+    {
+      "id": "RISK-15",
+      "title": "Operator cannot diagnose yesterday's failure",
+      "likelihood": "likely",
+      "impact": "moderate",
+      "score": 12,
+      "rating": "MEDIUM",
+      "mechanism": "No metrics, no traces, no dashboards, no request correlation ids.",
+      "bugs": ["BUG-017"],
+      "mitigation": "R13 derived metrics + traceId in logs."
+    }
+  ],
+  "topFive": ["RISK-01", "RISK-02", "RISK-04", "RISK-06", "RISK-14"],
+  "notes": "Score = likelihood index x impact index, both 1-5. Ratings are relative to the intended single-operator deployment, not to a public SaaS."
+}

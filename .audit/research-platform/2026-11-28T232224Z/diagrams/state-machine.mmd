@@ -1,0 +1,57 @@
+stateDiagram-v2
+  [*] --> QUEUED
+
+  QUEUED --> PLANNING
+  PLANNING --> SEARCHING
+  SEARCHING --> RANKING
+  RANKING --> CRAWLING
+  CRAWLING --> EXTRACTING
+  EXTRACTING --> CLAIMING
+  CLAIMING --> VERIFYING
+  VERIFYING --> CONTRADICTION_CHECK
+  CONTRADICTION_CHECK --> COVERAGE_CHECK
+
+  COVERAGE_CHECK --> SEARCHING : coverage insufficient\nand budget remains
+  COVERAGE_CHECK --> SYNTHESIZING : coverage sufficient\nor budget exhausted
+
+  SYNTHESIZING --> QUALITY_GATE
+  QUALITY_GATE --> COMPLETED : full coverage\nand zero invalid citations
+  QUALITY_GATE --> PARTIAL : degraded or partial coverage
+  QUALITY_GATE --> FAILED : no content or no evidence
+
+  QUEUED --> CANCELLED : cancel requested
+  PLANNING --> CANCELLED
+  SEARCHING --> CANCELLED
+  CRAWLING --> CANCELLED
+  VERIFYING --> CANCELLED
+  SYNTHESIZING --> CANCELLED
+
+  SEARCHING --> FAILED : unrecoverable error
+  CRAWLING --> FAILED
+  SYNTHESIZING --> FAILED
+
+  CANCELLED --> [*]
+  COMPLETED --> [*]
+  PARTIAL --> [*]
+  FAILED --> [*]
+
+  note right of COVERAGE_CHECK
+    Loop is bounded by
+    maxRounds, maxModelCalls,
+    maxSearchQueries, maxCrawlAttempts,
+    maxDurationMs, daily caps
+  end note
+
+  note right of QUALITY_GATE
+    Fail-closed: never emits
+    COMPLETED without
+    full coverage and
+    zero invalid citations
+  end note
+
+  note left of QUEUED
+    Resume re-enters at the
+    last checkpoint state
+    (interrupted stage is
+    re-executed - BUG-028)
+  end note

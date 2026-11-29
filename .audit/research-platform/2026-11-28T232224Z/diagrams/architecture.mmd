@@ -1,0 +1,72 @@
+flowchart TB
+  subgraph Client["Browser (single-page UI)"]
+    UI["app/page.tsx<br/>1114 lines"]
+    LS["localStorage<br/>chat history"]
+  end
+
+  subgraph Next["Next.js 16.2.4 (single long-lived Node process)"]
+    MW["no middleware.ts<br/>per-route auth opt-in"]
+    subgraph API["App Router API - 10 routes / 635 LOC"]
+      A1["POST /api/research"]
+      A2["GET /api/research/:id/stream"]
+      A3["POST /:id/cancel · POST /:id/resume"]
+      A4["GET /:id · /:id/report · /:id/sources · /history"]
+      A5["GET/POST/DELETE /api/auth/session"]
+      A6["GET /api/health (public)"]
+    end
+    ORCH["Orchestrator<br/>16-state FSM<br/>lib/engine/orchestrator.ts"]
+    WORKER["Worker<br/>lease · checkpoint · cancel<br/>lib/engine/run/worker.ts"]
+    EVENTS["Event log + emitter<br/>lib/engine/run/events.ts"]
+    REPO["ResearchRepository<br/>lib/engine/run/store.ts"]
+    SEC["Security<br/>access.ts · prompt-defense.ts<br/>url-security.ts"]
+    VER["Verification<br/>3 layers · contradictions<br/>credibility"]
+    BUDGET["Budget tracker<br/>per-run + daily caps"]
+  end
+
+  subgraph Storage["Persistence"]
+    DB[("SQLite WAL<br/>data/resagent.db<br/>17 tables · no migrations")]
+  end
+
+  subgraph SelfHosted["Self-hosted sidecars (Docker Compose)"]
+    SX["SearXNG<br/>metasearch"]
+    C4["Crawl4AI<br/>extraction<br/>network: internal"]
+    SQ["Squid<br/>egress proxy"]
+  end
+
+  subgraph External["External"]
+    NIM["NVIDIA NIM"]
+    ORT["OpenRouter<br/>free model rotation"]
+    ACAD["arXiv · Crossref · OpenAlex"]
+    WEB["Arbitrary web pages"]
+  end
+
+  UI -->|"SSE"| A1
+  UI -->|"SSE replay Last-Event-ID"| A2
+  UI --> A3
+  UI --> A4
+  UI --> A5
+  LS -.-> UI
+
+  A1 --> SEC
+  A1 --> REPO
+  A1 --> WORKER
+  WORKER --> ORCH
+  ORCH --> SEC
+  ORCH --> BUDGET
+  ORCH --> VER
+  ORCH --> REPO
+  ORCH --> EVENTS
+  EVENTS --> REPO
+  REPO --> DB
+
+  ORCH --> SX
+  ORCH --> ACAD
+  ORCH --> C4
+  C4 --> SQ
+  SQ --> WEB
+  ORCH --> NIM
+  ORCH --> ORT
+
+  style DB fill:#ffe8cc,stroke:#d9480f
+  style MW fill:#ffe3e3,stroke:#c92a2a
+  style LS fill:#fff3bf,stroke:#e67700

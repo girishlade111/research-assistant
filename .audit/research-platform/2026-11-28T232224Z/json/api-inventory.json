@@ -1,0 +1,113 @@
+{
+  "summary": {
+    "routeFiles": 10,
+    "totalLines": 635,
+    "authModel": "HMAC-signed HttpOnly cookie or Authorization: Bearer <master secret>",
+    "sameOriginCheck": "enforced when Origin header present; absent Origin treated as non-browser client",
+    "rateLimit": "per-IP sliding window, in-memory (BUG-003)",
+    "validation": "Zod via lib/engine/api/validation.ts",
+    "errorEnvelope": "ResearchError with code and status",
+    "openApiSpec": false,
+    "csrfTokens": false
+  },
+  "routes": [
+    {
+      "path": "/api/auth/session",
+      "file": "app/api/auth/session/route.ts",
+      "lines": 70,
+      "methods": ["GET", "POST", "DELETE"],
+      "auth": "public (this is the auth endpoint)",
+      "rateLimited": true,
+      "notes": "POST { secret } issues cookie; GET reports authenticated + isLocalDevMode; DELETE clears. Lockout on repeated failure is not implemented beyond the generic per-IP limit."
+    },
+    {
+      "path": "/api/health",
+      "file": "app/api/health/route.ts",
+      "lines": 47,
+      "methods": ["GET"],
+      "auth": "public",
+      "rateLimited": false,
+      "notes": "200 requires DB healthy and at least one provider configured. Search and crawler health are NOT required. Detail disclosure unauthenticated - BUG-018."
+    },
+    {
+      "path": "/api/research",
+      "file": "app/api/research/route.ts",
+      "lines": 210,
+      "methods": ["POST"],
+      "auth": "required",
+      "rateLimited": true,
+      "notes": "Creates a run and streams the first SSE response. Accepts multipart with attachments (max 8 files, 120k chars/file, 300k total). Installs heartbeat interval at lines 130-131 and clears it on every exit path (143, 161, 169). Sets Connection: keep-alive (222)."
+    },
+    {
+      "path": "/api/research/history",
+      "file": "app/api/research/history/route.ts",
+      "lines": 34,
+      "methods": ["GET"],
+      "auth": "required",
+      "rateLimited": false,
+      "notes": "Returns runs for the session. Unpaginated - BUG-035."
+    },
+    {
+      "path": "/api/research/:id",
+      "file": "app/api/research/[id]/route.ts",
+      "lines": 27,
+      "methods": ["GET"],
+      "auth": "required",
+      "rateLimited": false,
+      "notes": "Run snapshot. Ownership checked against session_id."
+    },
+    {
+      "path": "/api/research/:id/cancel",
+      "file": "app/api/research/[id]/cancel/route.ts",
+      "lines": 33,
+      "methods": ["POST"],
+      "auth": "required",
+      "rateLimited": false,
+      "notes": "Cooperative cancel via in-process registry - BUG-004."
+    },
+    {
+      "path": "/api/research/:id/resume",
+      "file": "app/api/research/[id]/resume/route.ts",
+      "lines": 37,
+      "methods": ["POST"],
+      "auth": "required",
+      "rateLimited": false,
+      "notes": "Resumes from the last checkpoint. Re-executes the interrupted stage - BUG-028."
+    },
+    {
+      "path": "/api/research/:id/report",
+      "file": "app/api/research/[id]/report/route.ts",
+      "lines": 38,
+      "methods": ["GET"],
+      "auth": "required",
+      "rateLimited": false,
+      "notes": "Final markdown report."
+    },
+    {
+      "path": "/api/research/:id/sources",
+      "file": "app/api/research/[id]/sources/route.ts",
+      "lines": 26,
+      "methods": ["GET"],
+      "auth": "required",
+      "rateLimited": false,
+      "notes": "Source list with evidence references."
+    },
+    {
+      "path": "/api/research/:id/stream",
+      "file": "app/api/research/[id]/stream/route.ts",
+      "lines": 113,
+      "methods": ["GET"],
+      "auth": "required",
+      "rateLimited": false,
+      "notes": "SSE replay using Last-Event-ID or afterSeq. Heartbeat interval at lines 182-183, cleared at 211."
+    }
+  ],
+  "missingEndpoints": [
+    { "path": "/api/research/:id (DELETE)", "reason": "no way to erase a single run before retention", "bug": null },
+    { "path": "/api/metrics", "reason": "no metrics surface", "bug": "BUG-017" },
+    { "path": "/api/openapi", "reason": "no machine-readable contract", "bug": "BUG-034" }
+  ],
+  "publicSurface": ["/api/auth/session", "/api/health"],
+  "routeProtectionEnforcement": "per-route opt-in; no middleware.ts default-deny - BUG-014",
+  "routeProtectionTest": "none - BUG-031"
+}

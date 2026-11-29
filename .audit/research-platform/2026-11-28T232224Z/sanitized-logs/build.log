@@ -1,0 +1,43 @@
+
+> research-agent@0.1.0 build
+> next build
+
+Γû▓ Next.js 16.2.4 (Turbopack)
+- Environments: .env.local, .env
+
+  Creating an optimized production build ...
+(node:7792) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+Γ£ô Compiled successfully in 13.1s
+  Running TypeScript ...
+  Finished TypeScript in 8.3s ...
+  Collecting page data using 7 workers ...
+  Generating static pages using 7 workers (0/7) ...
+  Generating static pages using 7 workers (1/7) 
+  Generating static pages using 7 workers (3/7) 
+  Generating static pages using 7 workers (5/7) 
+Γ£ô Generating static pages using 7 workers (7/7) in 416ms
+  Finalizing page optimization ...
+
+Route (app)
+Γöî Γùï /
+Γö£ Γùï /_not-found
+Γö£ Γùï /about-us
+Γö£ ╞Æ /api/auth/session
+Γö£ ╞Æ /api/health
+Γö£ ╞Æ /api/research
+Γö£ ╞Æ /api/research/[id]
+Γö£ ╞Æ /api/research/[id]/cancel
+Γö£ ╞Æ /api/research/[id]/report
+Γö£ ╞Æ /api/research/[id]/resume
+Γö£ ╞Æ /api/research/[id]/sources
+Γö£ ╞Æ /api/research/[id]/stream
+Γö£ ╞Æ /api/research/history
+Γö£ Γùï /icon.svg
+Γö£ Γùï /privacy-policy
+Γöö Γùï /terms-and-conditions
+
+
+Γùï  (Static)   prerendered as static content
+╞Æ  (Dynamic)  server-rendered on demand
+

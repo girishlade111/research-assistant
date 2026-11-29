@@ -1,0 +1,100 @@
+
+> research-agent@0.1.0 test
+> vitest run
+
+
+ RUN  v3.2.7 <repo>
+
+(node:18984) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+stderr | tests/search.test.ts > Search Integration & Normalization > rejects invalid SearXNG schema payloads
+{"ts":"2026-11-29T08:09:14.314Z","level":"warn","msg":"SearXNG search failed","meta":{"query":"bad","error":"Invalid SearXNG JSON payload"}}
+
+ Γ£ô tests/engine.test.ts (6 tests) 27ms
+stdout | tests/verification-and-worker.test.ts > Verification Hardening, Budget Boundaries, Worker Fencing & SQLite Persistence > achieves legitimate COMPLETED state on positive-control benchmark cases and PARTIAL on negative controls
+{"ts":"2026-11-29T08:09:14.769Z","level":"info","msg":"Research run finished","meta":{"researchId":"bench_tech-1_5f93d3","state":"PARTIAL","durationMs":68,"sources":1,"claims":1}}
+
+stdout | tests/verification-and-worker.test.ts > Verification Hardening, Budget Boundaries, Worker Fencing & SQLite Persistence > achieves legitimate COMPLETED state on positive-control benchmark cases and PARTIAL on negative controls
+{"ts":"2026-11-29T08:09:14.800Z","level":"info","msg":"Research run finished","meta":{"researchId":"bench_comp-1_1db19f","state":"PARTIAL","durationMs":28,"sources":2,"claims":2}}
+stderr | tests/search.test.ts > Search Integration & Normalization > handles SearXNG timeouts cleanly
+{"ts":"2026-11-29T08:09:14.803Z","level":"warn","msg":"SearXNG search failed","meta":{"query":"timeout test","error":"SearXNG search timed out"}}
+
+
+ Γ£ô tests/crawler.test.ts (4 tests) 535ms
+   Γ£ô Crawler & Content Quality Tests > categorizes timeouts and blocks unsafe redirect destinations  482ms
+stdout | tests/verification-and-worker.test.ts > Verification Hardening, Budget Boundaries, Worker Fencing & SQLite Persistence > achieves legitimate COMPLETED state on positive-control benchmark cases and PARTIAL on negative controls
+{"ts":"2026-11-29T08:09:14.822Z","level":"info","msg":"Research run finished","meta":{"researchId":"bench_sci-1_7d3a9a","state":"PARTIAL","durationMs":21,"sources":1,"claims":1}}
+
+stdout | tests/verification-and-worker.test.ts > Verification Hardening, Budget Boundaries, Worker Fencing & SQLite Persistence > achieves legitimate COMPLETED state on positive-control benchmark cases and PARTIAL on negative controls
+{"ts":"2026-11-29T08:09:14.854Z","level":"info","msg":"Research run finished","meta":{"researchId":"bench_curr-1_45762d","state":"PARTIAL","durationMs":30,"sources":1,"claims":1}}
+
+stdout | tests/verification-and-worker.test.ts > Verification Hardening, Budget Boundaries, Worker Fencing & SQLite Persistence > achieves legitimate COMPLETED state on positive-control benchmark cases and PARTIAL on negative controls
+{"ts":"2026-11-29T08:09:14.872Z","level":"info","msg":"Research run finished","meta":{"researchId":"bench_num-1_836784","state":"PARTIAL","durationMs":18,"sources":1,"claims":1}}
+
+stdout | tests/verification-and-worker.test.ts > Verification Hardening, Budget Boundaries, Worker Fencing & SQLite Persistence > achieves legitimate COMPLETED state on positive-control benchmark cases and PARTIAL on negative controls
+{"ts":"2026-11-29T08:09:14.891Z","level":"info","msg":"Research run finished","meta":{"researchId":"bench_conf-1_c09cc5","state":"PARTIAL","durationMs":18,"sources":2,"claims":2}}
+
+stdout | tests/verification-and-worker.test.ts > Verification Hardening, Budget Boundaries, Worker Fencing & SQLite Persistence > achieves legitimate COMPLETED state on positive-control benchmark cases and PARTIAL on negative controls
+{"ts":"2026-11-29T08:09:14.907Z","level":"info","msg":"Research run finished","meta":{"researchId":"bench_insuff-1_d6b809","state":"PARTIAL","durationMs":15,"sources":0,"claims":0}}
+
+stdout | tests/verification-and-worker.test.ts > Verification Hardening, Budget Boundaries, Worker Fencing & SQLite Persistence > achieves legitimate COMPLETED state on positive-control benchmark cases and PARTIAL on negative controls
+{"ts":"2026-11-29T08:09:14.938Z","level":"info","msg":"Research run finished","meta":{"researchId":"bench_pos-tech-1_f591d9","state":"COMPLETED","durationMs":30,"sources":1,"claims":1}}
+
+stdout | tests/worker-and-sse.test.ts > SQLite Persistence, Orchestrator State Machine, Cancellation & API Routes > executes mocked end-to-end Deep Research orchestrator and persists sources, evidence, claims, checkpoint, and report
+{"ts":"2026-11-29T08:09:14.949Z","level":"info","msg":"Research run finished","meta":{"researchId":"res_e2e_1","state":"PARTIAL","durationMs":45,"sources":1,"claims":1}}
+
+stdout | tests/verification-and-worker.test.ts > Verification Hardening, Budget Boundaries, Worker Fencing & SQLite Persistence > achieves legitimate COMPLETED state on positive-control benchmark cases and PARTIAL on negative controls
+{"ts":"2026-11-29T08:09:14.960Z","level":"info","msg":"Research run finished","meta":{"researchId":"bench_pos-comp-1_74e3ca","state":"COMPLETED","durationMs":20,"sources":2,"claims":2}}
+
+ Γ£ô tests/verification-and-worker.test.ts (7 tests) 532ms
+   Γ£ô Verification Hardening, Budget Boundaries, Worker Fencing & SQLite Persistence > achieves legitimate COMPLETED state on positive-control benchmark cases and PARTIAL on negative controls  431ms
+ Γ£ô tests/security-hardening.test.ts (4 tests) 117ms
+ Γ£ô tests/worker-and-sse.test.ts (4 tests) 128ms
+stderr | tests/search.test.ts > Search Integration & Normalization > marks degraded fallback explicitly when SearXNG fails
+{"ts":"2026-11-29T08:09:15.221Z","level":"warn","msg":"SearXNG search failed","meta":{"query":"typescript","error":"SearXNG request failed: ECONNREFUSED"}}
+
+ Γ£ô tests/security.test.ts (6 tests) 38ms
+stderr | tests/search.test.ts > Search Integration & Normalization > marks degraded fallback explicitly when SearXNG fails
+{"ts":"2026-11-29T08:09:15.221Z","level":"warn","msg":"Falling back from SearXNG to degraded search","meta":{"error":"SearXNG request failed: ECONNREFUSED"}}
+
+ Γ£ô tests/citations.test.ts (2 tests) 13ms
+ Γ£ô tests/frontend-regression.test.ts (2 tests) 8ms
+ Γ£ô tests/budget.test.ts (2 tests) 10ms
+ Γ£ô tests/search.test.ts (7 tests) 1798ms
+   Γ£ô Search Integration & Normalization > handles SearXNG timeouts cleanly  484ms
+   Γ£ô Search Integration & Normalization > marks degraded fallback explicitly when SearXNG fails  1253ms
+stdout | tests/pdf-and-academic.test.ts > Remote PDF Extraction, Academic APIs & Controlled Benchmark Harness > executes the controlled 9-case research benchmark suite deterministically
+{"ts":"2026-11-29T08:09:16.390Z","level":"info","msg":"Research run finished","meta":{"researchId":"bench_tech-1_3f3017","state":"PARTIAL","durationMs":23,"sources":1,"claims":1}}
+
+stdout | tests/pdf-and-academic.test.ts > Remote PDF Extraction, Academic APIs & Controlled Benchmark Harness > executes the controlled 9-case research benchmark suite deterministically
+{"ts":"2026-11-29T08:09:16.402Z","level":"info","msg":"Research run finished","meta":{"researchId":"bench_comp-1_a603f4","state":"PARTIAL","durationMs":10,"sources":2,"claims":2}}
+
+stdout | tests/pdf-and-academic.test.ts > Remote PDF Extraction, Academic APIs & Controlled Benchmark Harness > executes the controlled 9-case research benchmark suite deterministically
+{"ts":"2026-11-29T08:09:16.412Z","level":"info","msg":"Research run finished","meta":{"researchId":"bench_sci-1_bca2ed","state":"PARTIAL","durationMs":8,"sources":1,"claims":1}}
+
+stdout | tests/pdf-and-academic.test.ts > Remote PDF Extraction, Academic APIs & Controlled Benchmark Harness > executes the controlled 9-case research benchmark suite deterministically
+{"ts":"2026-11-29T08:09:16.422Z","level":"info","msg":"Research run finished","meta":{"researchId":"bench_curr-1_f672c5","state":"PARTIAL","durationMs":10,"sources":1,"claims":1}}
+
+stdout | tests/pdf-and-academic.test.ts > Remote PDF Extraction, Academic APIs & Controlled Benchmark Harness > executes the controlled 9-case research benchmark suite deterministically
+{"ts":"2026-11-29T08:09:16.432Z","level":"info","msg":"Research run finished","meta":{"researchId":"bench_num-1_2cead4","state":"PARTIAL","durationMs":9,"sources":1,"claims":1}}
+
+stdout | tests/pdf-and-academic.test.ts > Remote PDF Extraction, Academic APIs & Controlled Benchmark Harness > executes the controlled 9-case research benchmark suite deterministically
+{"ts":"2026-11-29T08:09:16.443Z","level":"info","msg":"Research run finished","meta":{"researchId":"bench_conf-1_c27173","state":"PARTIAL","durationMs":10,"sources":2,"claims":2}}
+
+stdout | tests/pdf-and-academic.test.ts > Remote PDF Extraction, Academic APIs & Controlled Benchmark Harness > executes the controlled 9-case research benchmark suite deterministically
+{"ts":"2026-11-29T08:09:16.450Z","level":"info","msg":"Research run finished","meta":{"researchId":"bench_insuff-1_5cffb5","state":"PARTIAL","durationMs":7,"sources":0,"claims":0}}
+
+stdout | tests/pdf-and-academic.test.ts > Remote PDF Extraction, Academic APIs & Controlled Benchmark Harness > executes the controlled 9-case research benchmark suite deterministically
+{"ts":"2026-11-29T08:09:16.464Z","level":"info","msg":"Research run finished","meta":{"researchId":"bench_pos-tech-1_bc30a6","state":"COMPLETED","durationMs":13,"sources":1,"claims":1}}
+
+stdout | tests/pdf-and-academic.test.ts > Remote PDF Extraction, Academic APIs & Controlled Benchmark Harness > executes the controlled 9-case research benchmark suite deterministically
+{"ts":"2026-11-29T08:09:16.472Z","level":"info","msg":"Research run finished","meta":{"researchId":"bench_pos-comp-1_320798","state":"COMPLETED","durationMs":7,"sources":2,"claims":2}}
+
+ Γ£ô tests/pdf-and-academic.test.ts (3 tests) 1813ms
+   Γ£ô Remote PDF Extraction, Academic APIs & Controlled Benchmark Harness > parses valid remote PDF buffers with page provenance and rejects invalid signatures  1688ms
+
+ Test Files  11 passed (11)
+      Tests  47 passed (47)
+   Start at  00:09:12
+   Duration  4.17s (transform 2.00s, setup 0ms, collect 9.34s, tests 5.02s, environment 3ms, prepare 5.22s)
+

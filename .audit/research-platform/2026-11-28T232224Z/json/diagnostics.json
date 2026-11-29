@@ -1,0 +1,53 @@
+{
+  "executedAt": "2026-11-28T23:22Z",
+  "environment": { "platform": "win32", "node": "v26.4.0", "npm": "11.17.0" },
+  "results": [
+    {
+      "name": "typecheck",
+      "command": "npm run typecheck",
+      "exitCode": 0,
+      "status": "PASS",
+      "durationMs": null,
+      "notes": "tsc --noEmit clean against @types/node 20 and hand-written node:sqlite typings"
+    },
+    {
+      "name": "lint",
+      "command": "npm run lint",
+      "exitCode": 0,
+      "status": "PASS",
+      "notes": "eslint 9 with eslint-config-next 16.2.4, zero warnings surfaced"
+    },
+    {
+      "name": "test",
+      "command": "npm test",
+      "exitCode": 0,
+      "status": "PASS",
+      "suites": 11,
+      "tests": 47,
+      "durationMs": 4030,
+      "notes": "vitest 3.2.7; no coverage provider installed so coverage is UNVERIFIED"
+    },
+    {
+      "name": "build",
+      "command": "npm run build",
+      "exitCode": 0,
+      "status": "PASS",
+      "framework": "Next.js 16.2.4 Turbopack",
+      "routes": 16,
+      "durationMs": 18300,
+      "notes": "standalone output; build produced no warnings captured"
+    }
+  ],
+  "notRun": [
+    { "name": "npm audit", "reason": "read-only scope; advisory data is time-varying" },
+    { "name": "coverage", "reason": "no @vitest/coverage-* dependency" },
+    { "name": "browser E2E", "reason": "scripts/browser-e2e.mjs hardcodes Chrome path and port 3121" },
+    { "name": "docker compose up", "reason": "containers not started during read-only audit" },
+    { "name": "live research run", "reason": "requires SearXNG + Crawl4AI + provider credentials" },
+    { "name": "load test", "reason": "no harness and no runtime target" },
+    { "name": "lighthouse", "reason": "no served build under test" },
+    { "name": "axe", "reason": "no browser session; a11y assessed statically" },
+    { "name": "codeql", "reason": "not installed" }
+  ],
+  "interpretation": "All four quality gates the repository defines pass. They cover types, style, unit behaviour, and buildability. They do not cover live integration, browser behaviour, accessibility, security scanning, or coverage — so passing them is necessary, not sufficient."
+}

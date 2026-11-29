@@ -1,0 +1,66 @@
+{
+  "summary": {
+    "claimsAssessed": 139,
+    "verifiedRuntime": 4,
+    "verifiedStatic": 79,
+    "notFound": 41,
+    "falseClaimVerdicts": 4,
+    "blocked": 6,
+    "unverifiedOrBlocked": 3,
+    "other": 2
+  },
+  "materialMisstatements": [
+    { "claim": "7 specialized AI agents running in parallel", "source": "SKILLS.md, docs/wiki/Agent-Fleet.md", "reality": "deterministic 16-state FSM, sequential, no agent abstraction", "severity": "HIGH" },
+    { "claim": "Per-agent primary and fallback models", "source": "SKILLS.md", "reality": "one model chain resolved per stage", "severity": "HIGH" },
+    { "claim": "Coding agent generates snippets", "source": "SKILLS.md", "reality": "no coding stage exists", "severity": "HIGH" },
+    { "claim": "MCP servers extend ResAgent", "source": "mcp-tools.md", "reality": "no MCP client, config, or tool loop", "severity": "MEDIUM" },
+    { "claim": "Attachment budget fits the model context", "source": "validation caps", "reality": "300k chars vs 32k-token context window", "severity": "HIGH" },
+    { "claim": "History persists for the user across sessions and devices", "source": "UI behaviour", "reality": "localStorage only, no server history", "severity": "MEDIUM" }
+  ],
+  "briefClaimsAbsent": [
+    "video attachment analysis",
+    "audio transcription",
+    "RAG / embeddings / vector database",
+    "autonomous agent fleet",
+    "projects / workspaces",
+    "skills / plugins / connectors",
+    "multi-user accounts and teams",
+    "OAuth / SSO",
+    "billing / Stripe",
+    "ORM (Prisma / Drizzle)",
+    "Redis",
+    "WebSockets",
+    "Sentry / OpenTelemetry",
+    "server-side chat history",
+    "cloud sync",
+    "prompt caching"
+  ],
+  "verifiedStrengths": [
+    { "claim": "SSRF and DNS-rebinding defence with metadata-endpoint blocking", "evidence": "lib/engine/fetch/url-security.ts", "verdict": "genuinely strong" },
+    { "claim": "Three-layer citation verification with numeric/unit containment", "evidence": "lib/engine/verify/*", "verdict": "genuinely strong" },
+    { "claim": "Programmatic bibliography from data", "evidence": "lib/engine/report/writer.ts", "verdict": "eliminates fabricated references" },
+    { "claim": "Fail-closed quality gate", "evidence": "lib/engine/report/quality-gate.ts", "verdict": "no false COMPLETED" },
+    { "claim": "SSE with replay and heartbeats", "evidence": "app/api/research/route.ts, run/events.ts", "verdict": "correct protocol design" },
+    { "claim": "Deterministic fallbacks at every stage", "evidence": "planner.ts, search-router.ts", "verdict": "degrades instead of failing" },
+    { "claim": "Prompt-injection envelopes for untrusted content", "evidence": "lib/engine/security/prompt-defense.ts", "verdict": "correct mitigation for a non-tool-calling LLM" },
+    { "claim": "Squid egress isolation for the crawler", "evidence": "compose.yml, squid.conf", "verdict": "network-level defence, rare in projects this size" }
+  ],
+  "unverified": [
+    { "item": "verification resists adversarial citations", "reason": "no adversarial test suite", "bug": "BUG-032" },
+    { "item": "replay has no gaps under DB write failure", "reason": "ordering not tested", "bug": "BUG-027" },
+    { "item": "two concurrent SSE clients on one run", "reason": "supported, untested" },
+    { "item": "provider data retention terms", "reason": "external terms not fetched" },
+    { "item": "docker compose stack runs", "reason": "not started" },
+    { "item": "compose healthchecks and limits", "reason": "not exercised" }
+  ],
+  "blocked": [
+    "live research run",
+    "live crawl",
+    "live provider call",
+    "browser E2E",
+    "load test",
+    "lighthouse",
+    "axe"
+  ],
+  "honestDescription": "A single-operator, self-hosted deep-research engine: deterministic planning, self-hosted SearXNG search, self-hosted Crawl4AI crawling behind an SSRF gate and egress proxy, verbatim quote extraction, three-layer citation verification, and a synthesised markdown report with a data-generated bibliography. One shared-secret login, no multi-user accounts, no vector database, no agent fleet, no video support. Runs as a single long-lived Node process."
+}
