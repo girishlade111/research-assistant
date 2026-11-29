@@ -1,0 +1,7 @@
+# 19. Security and Privacy Changes
+
+- **Spoofed Forwarded Header Fix (`NEW-003`, `lib/engine/security/access.ts`)**: `getClientIp` ignores `x-forwarded-for` and `x-real-ip` unless `RESEARCH_TRUST_PROXY_HEADERS=true` (`lib/engine/config.ts`, `config-schema.ts`), stopping `auth_login` 10-attempt brute-force lockout bypasses (`tests/security-routes.test.ts`).
+- **Squid Loopback Client Binding (`NEW-001`)**: `compose.yml` binds `127.0.0.1:3128:3128` only (never `0.0.0.0`) while retaining all `deny_loopback`, `deny_rfc1918`, `deny_metadata`, `!Safe_ports`, and `CONNECT !SSL_ports` egress deny rules in `squid.conf`.
+- **Log Redaction Expansion (`NEW-004`, `lib/engine/logger.ts`)**: Expanded non-debug content redaction (`query`, `quote`, `passage`, `markdown`, `evidence`, `snippet`, nested objects/arrays) and credential substrings (`credential`, `passphrase`, `privatekey`).
+- **CSP Tradeoff Evaluation (`BUG-002` partial)**: Production builds disallow `'unsafe-eval'`; `'script-src 'self' 'unsafe-inline''` remains because static Next.js routes (`/about-us`, `/privacy-policy`, `/terms-and-conditions`) require force-dynamic nonce rendering architecture (`Phase 1` item). Zero CSP violations observed in headless Chrome E2E.
+- **External AI Disclosure (`BUG-038`, `BUG-045` partial)**: Composer footer explicitly discloses that prompts and attached file excerpts leave to external AI providers.
