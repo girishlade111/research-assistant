@@ -14,6 +14,17 @@ import { ensureBuiltinToolsRegistered, toToolMetadata } from "./builtin-tools";
 
 export class ToolRegistry {
   private readonly tools = new Map<string, ToolDefinition>();
+  private builtinsLoaded = false;
+
+  private ensureBuiltins(): void {
+    if (this.builtinsLoaded) return;
+    this.builtinsLoaded = true;
+    ensureBuiltinToolsRegistered(this);
+  }
+
+  has(toolId: string): boolean {
+    return this.tools.has(toolId);
+  }
 
   register<TInput, TOutput>(tool: ToolDefinition<TInput, TOutput>): void {
     this.tools.set(tool.id, tool as ToolDefinition);
@@ -49,12 +60,12 @@ export class ToolRegistry {
   }
 
   get(toolId: string): ToolDefinition | undefined {
-    ensureBuiltinToolsRegistered(this);
+    this.ensureBuiltins();
     return this.tools.get(toolId);
   }
 
   listAll(actor: AuthenticatedActor, ctx?: Partial<ToolExecutionContext>): ToolMetadata[] {
-    ensureBuiltinToolsRegistered(this);
+    this.ensureBuiltins();
     const out: ToolMetadata[] = [];
     for (const tool of this.tools.values()) {
       const hasAll = tool.requiredPermissions.every((perm) =>
@@ -71,7 +82,7 @@ export class ToolRegistry {
     allowedToolIds?: ReadonlyArray<string>,
     ctx?: Partial<ToolExecutionContext>
   ): NormalizedToolDeclaration[] {
-    ensureBuiltinToolsRegistered(this);
+    this.ensureBuiltins();
     const allowSet = allowedToolIds ? new Set(allowedToolIds) : null;
     const allowed: NormalizedToolDeclaration[] = [];
     for (const tool of this.tools.values()) {
@@ -95,7 +106,7 @@ export class ToolRegistry {
     call: NormalizedToolCall,
     ctx: ToolExecutionContext
   ): Promise<unknown> {
-    ensureBuiltinToolsRegistered(this);
+    this.ensureBuiltins();
     const tool = this.tools.get(call.name);
     if (!tool) {
       throw new ResearchError(

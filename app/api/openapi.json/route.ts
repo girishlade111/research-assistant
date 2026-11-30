@@ -9,9 +9,9 @@ const OPENAPI_SPEC = {
   openapi: "3.1.0",
   info: {
     title: "ResAgent HTTP API",
-    version: "0.6.0-phase5",
+    version: "0.9.0-phase8",
     description:
-      "Implemented ResAgent API surface covering operator auth, health, capabilities, workspaces, projects, knowledge bases, document ingestion/chunking/search/RAG analysis, persistent AI memory & conversation branch summaries, BYOK AI providers, dynamic model catalog, prompts, attachments, usage tracking, branching conversations, and deep research.",
+      "Implemented ResAgent API surface covering operator auth, health, capabilities, workspaces, projects, knowledge bases, persistent AI memory, built-in/custom agents & versioning, skills & SKILL.md packages, typed tool execution & approvals, multi-agent workflows & templates, declarative plugins & custom HTTP integrations, remote MCP servers & dynamic tool discovery, OAuth/API-key external connectors & KB sync, persistent AI artifacts & studio, DOCX/PDF/XLSX/PPTX/CSV/SVG exports, deterministic dataset analysis & charts, persistent scheduled/event automations & notification center, BYOK AI providers, dynamic model catalog, prompts, attachments, usage tracking, branching conversations, and deep research.",
   },
   paths: {
     "/api/health": {
@@ -272,6 +272,166 @@ const OPENAPI_SPEC = {
       get: { summary: "Get branch-isolated conversation summary", responses: { "200": { description: "Conversation summary" } } },
       post: { summary: "Generate or update branch-isolated conversation summary", responses: { "200": { description: "Saved summary" } } },
       delete: { summary: "Delete conversation branch summary", responses: { "200": { description: "Deleted" } } },
+    },
+    "/api/agents": {
+      get: { summary: "List built-in and custom agents filtered by scope, category, or search", responses: { "200": { description: "Agent list" } } },
+      post: { summary: "Create custom agent with initial version snapshot", responses: { "201": { description: "Created agent" } } },
+    },
+    "/api/agents/import": {
+      post: { summary: "Import credential-free resagent-agent-v1 bundle for review", responses: { "201": { description: "Imported agent" } } },
+    },
+    "/api/agents/{agentId}": {
+      get: { summary: "Get agent details, usage stats, version history, executions, and example tasks", responses: { "200": { description: "Agent detail" } } },
+      patch: { summary: "Update custom agent configuration (creates new version snapshot)", responses: { "200": { description: "Updated agent" } } },
+      delete: { summary: "Delete custom agent safely", responses: { "200": { description: "Deleted" } } },
+    },
+    "/api/agents/{agentId}/duplicate": {
+      post: { summary: "Clone built-in or custom agent into user-owned custom agent", responses: { "201": { description: "Duplicated agent" } } },
+    },
+    "/api/agents/{agentId}/versions": {
+      get: { summary: "List agent configuration version snapshots", responses: { "200": { description: "Agent versions" } } },
+      post: { summary: "Restore agent version with permission revalidation", responses: { "200": { description: "Restored agent" } } },
+    },
+    "/api/agents/{agentId}/export": {
+      get: { summary: "Export credential-free resagent-agent-v1 configuration bundle", responses: { "200": { description: "Export bundle" } } },
+    },
+    "/api/agents/{agentId}/execute": {
+      post: { summary: "Execute agent via shared AgentRunner or save playground example task", responses: { "200": { description: "Execution record, steps, events, approvals" } } },
+    },
+    "/api/skills": {
+      get: { summary: "List built-in/custom skills or discover matching skills for query", responses: { "200": { description: "Skills list or suggestions" } } },
+      post: { summary: "Create reusable custom skill", responses: { "201": { description: "Created skill" } } },
+    },
+    "/api/skills/import": {
+      post: { summary: "Preview or safely import SKILL.md instruction package", responses: { "201": { description: "Parsed preview or imported skill" } } },
+    },
+    "/api/skills/execute": {
+      post: { summary: "Validate typed parameters and run standalone skill", responses: { "200": { description: "Skill execution record" } } },
+    },
+    "/api/skills/{skillId}": {
+      get: { summary: "Get skill definition, versions, and inert reference files", responses: { "200": { description: "Skill detail" } } },
+      patch: { summary: "Update custom or imported skill", responses: { "200": { description: "Updated skill" } } },
+      delete: { summary: "Delete custom or imported skill", responses: { "200": { description: "Deleted" } } },
+    },
+    "/api/skills/{skillId}/versions": {
+      get: { summary: "List skill versions", responses: { "200": { description: "Skill versions" } } },
+      post: { summary: "Restore previous skill version", responses: { "200": { description: "Restored skill" } } },
+    },
+    "/api/skills/{skillId}/export": {
+      get: { summary: "Export skill as SKILL.md package", responses: { "200": { description: "SKILL.md export" } } },
+    },
+    "/api/tools": {
+      get: { summary: "List registered tools, risk classifications, availability, and pending approvals", responses: { "200": { description: "Tools and pending approvals" } } },
+    },
+    "/api/tools/approvals/{approvalId}": {
+      post: { summary: "Approve or deny argument-bound pending tool invocation", responses: { "200": { description: "Resolved approval and resumed execution" } } },
+    },
+    "/api/workflows": {
+      get: { summary: "List built-in workflow templates and custom DAG workflows", responses: { "200": { description: "Workflow list" } } },
+      post: { summary: "Validate DAG and create custom workflow", responses: { "201": { description: "Created workflow" } } },
+    },
+    "/api/workflows/import": {
+      post: { summary: "Import versioned workflow bundle", responses: { "201": { description: "Imported workflow" } } },
+    },
+    "/api/workflows/{workflowId}": {
+      get: { summary: "Get workflow definition, versions, executions, or export bundle", responses: { "200": { description: "Workflow detail" } } },
+      patch: { summary: "Update custom workflow and validate DAG", responses: { "200": { description: "Updated workflow" } } },
+      delete: { summary: "Delete custom workflow", responses: { "200": { description: "Deleted" } } },
+    },
+    "/api/workflows/{workflowId}/execute": {
+      post: { summary: "Execute workflow DAG under shared budgets", responses: { "200": { description: "Workflow execution record" } } },
+    },
+    "/api/executions": {
+      get: { summary: "List persisted agent, skill, and workflow executions", responses: { "200": { description: "Executions and pending approvals" } } },
+    },
+    "/api/executions/{executionId}": {
+      get: { summary: "Inspect execution status, steps, events, tool invocations, and approvals", responses: { "200": { description: "Execution details" } } },
+      post: { summary: "Cancel or pause active execution", responses: { "200": { description: "Updated execution" } } },
+    },
+    "/api/executions/{executionId}/stream": {
+      get: { summary: "Stream execution lifecycle events via SSE with Last-Event-ID replay", responses: { "200": { description: "SSE event stream" } } },
+    },
+    "/api/plugins": {
+      get: { summary: "List built-in plugin catalog and installed plugins", responses: { "200": { description: "Plugin catalog and installed list" } } },
+      post: { summary: "Install catalog plugin or create custom declarative HTTP plugin", responses: { "201": { description: "Installed plugin" } } },
+    },
+    "/api/plugins/import": {
+      post: { summary: "Validate and import declarative JSON/YAML plugin manifest", responses: { "201": { description: "Imported plugin" } } },
+    },
+    "/api/plugins/{installedId}": {
+      get: { summary: "Get installed plugin detail and version history", responses: { "200": { description: "Plugin detail" } } },
+      patch: { summary: "Configure, enable/disable, update, or test installed plugin", responses: { "200": { description: "Updated plugin" } } },
+      delete: { summary: "Uninstall plugin and unregister its tools", responses: { "200": { description: "Deleted" } } },
+    },
+    "/api/plugins/{installedId}/export": {
+      get: { summary: "Export credential-free resagent-plugin-v1 manifest bundle", responses: { "200": { description: "Plugin export bundle" } } },
+    },
+    "/api/mcp": {
+      get: { summary: "List remote MCP servers and discovered tools", responses: { "200": { description: "MCP servers and tools" } } },
+      post: { summary: "Configure or import remote Streamable HTTP / SSE MCP server", responses: { "201": { description: "Created MCP server" } } },
+    },
+    "/api/mcp/{serverId}": {
+      get: { summary: "Get MCP server metadata, tools, resources, and prompts", responses: { "200": { description: "MCP server detail" } } },
+      patch: { summary: "Update, connect, disconnect, refresh, or grant/revoke MCP tools", responses: { "200": { description: "Updated MCP server or tool" } } },
+      delete: { summary: "Delete MCP server configuration and remove its tools", responses: { "200": { description: "Deleted" } } },
+    },
+    "/api/mcp/{serverId}/resources": {
+      get: { summary: "List or read remote MCP resources and prompts through authorized session", responses: { "200": { description: "MCP resource or prompt data" } } },
+    },
+    "/api/connectors": {
+      get: { summary: "List connector catalog, configured instances, and integration activity", responses: { "200": { description: "Connectors list" } } },
+      post: { summary: "Create connector instance (API key, bearer, OAuth, or custom HTTP)", responses: { "201": { description: "Created connector" } } },
+    },
+    "/api/connectors/{connectorId}": {
+      get: { summary: "Get connector details and sync job history", responses: { "200": { description: "Connector details" } } },
+      patch: { summary: "Update, explicitly test connection, refresh token, or disconnect/revoke connector", responses: { "200": { description: "Updated connector" } } },
+      delete: { summary: "Delete connector instance and secrets", responses: { "200": { description: "Deleted" } } },
+    },
+    "/api/connectors/{connectorId}/resources": {
+      get: { summary: "Browse, search, or read external connector resources with pagination", responses: { "200": { description: "External resource list or content" } } },
+      post: { summary: "Import selected external resources into Knowledge Base or run incremental sync", responses: { "200": { description: "Sync job result" } } },
+    },
+    "/api/connectors/oauth/initiate": {
+      post: { summary: "Start actor-bound OAuth 2.0 + PKCE + state authorization flow", responses: { "200": { description: "Authorization URL and session" } } },
+    },
+    "/api/connectors/oauth/callback": {
+      get: { summary: "Complete validated OAuth callback for authenticated actor", responses: { "200": { description: "Connected connector tokens" } } },
+      post: { summary: "Exchange OAuth authorization code via authenticated JSON POST", responses: { "200": { description: "Connected connector tokens" } } },
+    },
+    "/api/artifacts": {
+      get: { summary: "List artifacts and built-in/custom templates", responses: { "200": { description: "Artifacts and templates" } } },
+      post: { summary: "Create blank, structured, or template-initialized artifact", responses: { "201": { description: "Created artifact" } } },
+    },
+    "/api/artifacts/generate": {
+      post: { summary: "Generate grounded artifact from prompt, research run, knowledge base, or conversation", responses: { "201": { description: "Generated artifact" } } },
+    },
+    "/api/artifacts/{artifactId}": {
+      get: { summary: "Get artifact, immutable version history, diff, and sandboxed HTML preview", responses: { "200": { description: "Artifact details" } } },
+      patch: { summary: "Update artifact, apply inline AI edit, restore version, or duplicate", responses: { "200": { description: "Updated artifact" } } },
+      delete: { summary: "Permanently delete artifact", responses: { "200": { description: "Deleted" } } },
+    },
+    "/api/artifacts/{artifactId}/export": {
+      get: { summary: "Export artifact binary/text (DOCX, PDF, XLSX, PPTX, CSV, SVG, Markdown, HTML, JSON, TXT)", responses: { "200": { description: "Downloaded file" } } },
+    },
+    "/api/data/analyze": {
+      post: { summary: "Execute deterministic CSV/JSON/spreadsheet profiling, transform, pivot, and Pearson correlation", responses: { "200": { description: "Deterministic analysis output" } } },
+    },
+    "/api/data/charts": {
+      post: { summary: "Generate deterministic SVG chart and optionally persist CHART artifact", responses: { "201": { description: "Chart SVG and artifact" } } },
+    },
+    "/api/automations": {
+      get: { summary: "List scheduled, manual, and event automations plus recent runs", responses: { "200": { description: "Automations list" } } },
+      post: { summary: "Create automation or trigger bounded scheduler tick", responses: { "201": { description: "Created automation" } } },
+    },
+    "/api/automations/{automationId}": {
+      get: { summary: "Get automation details and run history", responses: { "200": { description: "Automation details" } } },
+      patch: { summary: "Update, enable, disable, pause, resume, or manually run automation", responses: { "200": { description: "Updated automation or run" } } },
+      delete: { summary: "Delete automation", responses: { "200": { description: "Deleted" } } },
+    },
+    "/api/notifications": {
+      get: { summary: "List in-app notifications, unread badge count, and delivery preferences", responses: { "200": { description: "Notifications and preferences" } } },
+      post: { summary: "Mark notification read, mark all read, or dismiss", responses: { "200": { description: "Updated notifications" } } },
+      put: { summary: "Update notification preferences", responses: { "200": { description: "Updated preferences" } } },
     },
   },
 } as const;

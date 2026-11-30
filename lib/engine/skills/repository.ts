@@ -255,7 +255,7 @@ export class SqliteSkillRepository {
   requireSkill(actor: AuthenticatedActor, skillIdOrSlug: string): SkillRecord {
     const found = this.getSkill(actor, skillIdOrSlug);
     if (!found) {
-      throw new ResearchError(`Skill not found: ${skillIdOrSlug}`, "not_found", { statusCode: 404 });
+      throw new ResearchError(`Skill not found: ${skillIdOrSlug}`, "invalid_request", { statusCode: 404 });
     }
     return found;
   }
@@ -647,7 +647,7 @@ export class SqliteSkillRepository {
     const versions = this.listVersions(actor, skillId);
     const target = versions.find((v) => v.versionNumber === versionNumber);
     if (!target) {
-      throw new ResearchError(`Skill version ${versionNumber} not found`, "not_found", { statusCode: 404 });
+      throw new ResearchError(`Skill version ${versionNumber} not found`, "invalid_request", { statusCode: 404 });
     }
     return this.updateSkill(actor, skillId, {
       ...target.snapshot,

@@ -33,6 +33,24 @@ import {
   WORKFLOW_NODE_TYPES,
   WORKFLOW_ORCHESTRATION_MODES,
 } from "./workflows";
+import {
+  CONNECTOR_PROVIDER_KEYS,
+  INTEGRATION_SCOPES,
+  MCP_AUTH_TYPES,
+  MCP_TRANSPORTS,
+  PLUGIN_AUTH_METHODS,
+} from "./integrations";
+import {
+  ARTIFACT_CREATION_METHODS,
+  ARTIFACT_STATUSES,
+  ARTIFACT_TYPES,
+  CHART_TYPES,
+} from "./artifacts";
+import {
+  AUTOMATION_TYPES,
+  MISSED_RUN_POLICIES,
+  SCHEDULE_FREQUENCIES,
+} from "./automations";
 
 export const ProviderIdSchema = z.enum(SUPPORTED_PROVIDER_IDS);
 
@@ -613,9 +631,11 @@ export const ProjectKnowledgePreferencesSchema = z
 export const ProjectAgentPolicySchema = z
   .object({
     defaultAgentId: z.string().trim().min(3).max(80).optional(),
-    allowedToolNames: z.array(z.string().trim().min(1).max(80)).max(64).optional(),
+    allowedToolNames: z.array(z.string().trim().min(1).max(120)).max(64).optional(),
     defaultSkillIds: z.array(z.string().trim().min(3).max(80)).max(24).optional(),
     connectorScopes: z.array(z.string().trim().min(1).max(80)).max(24).optional(),
+    allowedConnectorIds: z.array(z.string().trim().min(3).max(80)).max(24).optional(),
+    allowedMcpServerIds: z.array(z.string().trim().min(3).max(80)).max(24).optional(),
     allowDelegation: z.boolean().optional(),
     maxDelegationDepth: z.number().int().min(0).max(3).optional(),
     requireApprovalForWrites: z.boolean().optional(),
@@ -1439,5 +1459,434 @@ export const WorkflowImportSchema = z
 export const ExecutionActionSchema = z
   .object({
     action: z.enum(["cancel", "pause", "resume", "retry"]),
+  })
+  .strict();
+
+// ── Phase 7: Plugins, MCP & Connectors Schemas ─────────────────
+
+export const PluginHttpOperationSchema = z
+  .object({
+    id: z.string().trim().min(2).max(80).regex(/^[a-zA-Z0-9_.-]+$/),
+    name: z.string().trim().min(1).max(120),
+    description: z.string().trim().min(1).max(600),
+    method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]),
+    pathTemplate: z
+      .string()
+      .trim()
+      .min(1)
+      .max(240)
+      .refine((p) => p.startsWith("/") && !p.includes("://") && !p.includes(".."), {
+        message: "pathTemplate must be a safe relative path starting with /",
+      }),
+    inputSchema: z.record(z.string(), z.unknown()).default({ type: "object", properties: {} }),
+    bodySchema: z.record(z.string(), z.unknown()).optional(),
+    responseExtractPath: z.string().trim().max(160).optional(),
+    riskClass: z.enum([
+      "READ_ONLY",
+      "EXTERNAL_READ",
+      "LOCAL_WRITE",
+      "EXTERNAL_WRITE",
+      "DESTRUCTIVE",
+      "SENSITIVE",
+      "UNAVAILABLE",
+    ]),
+    sideEffect: z.enum(["none", "local_state", "external_state"]).default("external_state"),
+    requiresApprovalByDefault: z.boolean().default(true),
+    timeoutMs: z.number().int().min(1000).max(30_000).default(15_000),
+    maxResponseBytes: z.number().int().min(1024).max(2_000_000).default(512_000),
+  })
+  .strict();
+
+export const PluginInstallSchema = z
+  .object({
+    pluginId: z.string().trim().min(2).max(100),
+    scope: z.enum(INTEGRATION_SCOPES).optional().default("PERSONAL"),
+    workspaceId: z.string().trim().min(3).max(80).optional(),
+    projectId: z.string().trim().min(3).max(80).optional(),
+    config: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional().default({}),
+    credential: z.string().trim().min(1).max(4000).optional(),
+    grantedPermissions: z
+      .array(
+        z.enum([
+          "conversations:read",
+          "conversations:write",
+          "research:execute",
+          "settings:read",
+          "settings:write",
+          "capabilities:read",
+          "tools:invoke",
+        ])
+      )
+      .max(12)
+      .optional(),
+    enabled: z.boolean().optional().default(true),
+  })
+  .strict();
+
+export const PluginUpdateSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    favorite: z.boolean().optional(),
+    version: z.string().trim().min(1).max(40).optional(),
+    config: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
+    credential: z.string().trim().min(1).max(4000).optional(),
+    clearCredential: z.boolean().optional(),
+    grantedPermissions: z
+      .array(
+        z.enum([
+          "conversations:read",
+          "conversations:write",
+          "research:execute",
+          "settings:read",
+          "settings:write",
+          "capabilities:read",
+          "tools:invoke",
+        ])
+      )
+      .max(12)
+      .optional(),
+    action: z.enum(["test", "update_version", "enable", "disable"]).optional(),
+  })
+  .strict();
+
+export const PluginImportSchema = z
+  .object({
+    manifestRaw: z.union([z.string().min(2).max(200_000), z.record(z.string(), z.unknown())]),
+    format: z.enum(["json", "yaml", "bundle"]).optional().default("json"),
+    scope: z.enum(INTEGRATION_SCOPES).optional().default("PERSONAL"),
+    workspaceId: z.string().trim().min(3).max(80).optional(),
+    projectId: z.string().trim().min(3).max(80).optional(),
+  })
+  .strict();
+
+export const CustomPluginCreateSchema = z
+  .object({
+    name: z.string().trim().min(2).max(120),
+    description: z.string().trim().min(2).max(800),
+    scope: z.enum(INTEGRATION_SCOPES).optional().default("PERSONAL"),
+    workspaceId: z.string().trim().min(3).max(80).optional(),
+    projectId: z.string().trim().min(3).max(80).optional(),
+    baseUrl: z.string().trim().min(8).max(500),
+    authMethod: z.enum(PLUGIN_AUTH_METHODS).default("bearer_token"),
+    authHeaderName: z.string().trim().min(1).max(80).optional(),
+    credential: z.string().trim().min(1).max(4000).optional(),
+    operations: z.array(PluginHttpOperationSchema).min(1).max(16),
+    timeoutMs: z.number().int().min(1000).max(30_000).optional().default(15_000),
+    maxResponseBytes: z.number().int().min(1024).max(2_000_000).optional().default(512_000),
+  })
+  .strict();
+
+export const McpServerCreateSchema = z
+  .object({
+    scope: z.enum(INTEGRATION_SCOPES).optional().default("PERSONAL"),
+    workspaceId: z.string().trim().min(3).max(80).optional(),
+    projectId: z.string().trim().min(3).max(80).optional(),
+    name: z.string().trim().min(1).max(120),
+    description: z.string().trim().max(600).optional().default(""),
+    endpointUrl: z.string().trim().min(8).max(800),
+    transport: z.enum(MCP_TRANSPORTS).default("streamable_http"),
+    authType: z.enum(MCP_AUTH_TYPES).default("none"),
+    authHeaderName: z.string().trim().min(1).max(80).optional(),
+    credential: z.string().trim().min(1).max(4000).optional(),
+    allowedHeaders: z.array(z.string().trim().min(1).max(80)).max(8).optional().default([]),
+    enabled: z.boolean().optional().default(true),
+  })
+  .strict();
+
+export const McpServerUpdateSchema = z
+  .object({
+    name: z.string().trim().min(1).max(120).optional(),
+    description: z.string().trim().max(600).optional(),
+    endpointUrl: z.string().trim().min(8).max(800).optional(),
+    transport: z.enum(MCP_TRANSPORTS).optional(),
+    authType: z.enum(MCP_AUTH_TYPES).optional(),
+    authHeaderName: z.string().trim().min(1).max(80).optional(),
+    credential: z.string().trim().min(1).max(4000).optional(),
+    clearCredential: z.boolean().optional(),
+    allowedHeaders: z.array(z.string().trim().min(1).max(80)).max(8).optional(),
+    enabled: z.boolean().optional(),
+    action: z.enum(["connect", "disconnect", "refresh", "enable", "disable", "grant_tool", "revoke_tool"]).optional(),
+    toolId: z.string().trim().min(1).max(160).optional(),
+  })
+  .strict();
+
+export const McpServerImportSchema = z
+  .object({
+    configJson: z.record(z.string(), z.unknown()),
+    scope: z.enum(INTEGRATION_SCOPES).optional().default("PERSONAL"),
+    workspaceId: z.string().trim().min(3).max(80).optional(),
+    projectId: z.string().trim().min(3).max(80).optional(),
+  })
+  .strict();
+
+export const ConnectorCreateSchema = z
+  .object({
+    providerKey: z.enum(CONNECTOR_PROVIDER_KEYS),
+    scope: z.enum(INTEGRATION_SCOPES).optional().default("PERSONAL"),
+    workspaceId: z.string().trim().min(3).max(80).optional(),
+    projectId: z.string().trim().min(3).max(80).optional(),
+    name: z.string().trim().min(1).max(140),
+    accountLabel: z.string().trim().max(140).optional(),
+    baseUrl: z.string().trim().max(500).optional(),
+    allowedPaths: z.array(z.string().trim().min(1).max(200)).max(24).optional(),
+    authMode: z.enum(["oauth2", "api_key", "bearer", "none"]).optional(),
+    credential: z.string().trim().min(1).max(4000).optional(),
+    refreshToken: z.string().trim().min(1).max(4000).optional(),
+    grantedScopes: z.array(z.string().trim().min(1).max(160)).max(24).optional(),
+  })
+  .strict();
+
+export const ConnectorUpdateSchema = z
+  .object({
+    name: z.string().trim().min(1).max(140).optional(),
+    accountLabel: z.string().trim().max(140).optional(),
+    enabled: z.boolean().optional(),
+    credential: z.string().trim().min(1).max(4000).optional(),
+    refreshToken: z.string().trim().min(1).max(4000).optional(),
+    grantedScopes: z.array(z.string().trim().min(1).max(160)).max(24).optional(),
+    action: z.enum(["test", "disconnect", "refresh_token", "enable", "disable", "grant_action", "revoke_action"]).optional(),
+    actionId: z.string().trim().min(1).max(120).optional(),
+  })
+  .strict();
+
+export const OAuthInitiateSchema = z
+  .object({
+    providerKey: z.enum(CONNECTOR_PROVIDER_KEYS),
+    connectorInstanceId: z.string().trim().min(3).max(80).optional(),
+    scope: z.enum(INTEGRATION_SCOPES).optional().default("PERSONAL"),
+    workspaceId: z.string().trim().min(3).max(80).optional(),
+    projectId: z.string().trim().min(3).max(80).optional(),
+    name: z.string().trim().min(1).max(140).optional(),
+    redirectUri: z.string().trim().min(8).max(500).optional(),
+    requestedScopes: z.array(z.string().trim().min(1).max(160)).max(16).optional(),
+  })
+  .strict();
+
+export const ConnectorKnowledgeImportSchema = z
+  .object({
+    kbId: z.string().trim().min(3).max(80),
+    resourceIds: z.array(z.string().trim().min(1).max(300)).min(1).max(30),
+    allowPaidEmbedding: z.boolean().optional().default(false),
+    mode: z.enum(["manual_selected", "folder", "incremental"]).optional().default("manual_selected"),
+  })
+  .strict();
+
+export const ConnectorSyncTriggerSchema = z
+  .object({
+    kbId: z.string().trim().min(3).max(80),
+    mode: z.enum(["manual_selected", "folder", "incremental"]).default("incremental"),
+    resourceIds: z.array(z.string().trim().min(1).max(300)).max(50).optional(),
+    folderId: z.string().trim().min(1).max(300).optional(),
+    allowPaidEmbedding: z.boolean().optional().default(false),
+  })
+  .strict();
+
+// ── Phase 8: Artifacts, Data Analysis, Automations & Notifications ──
+
+export const ArtifactSourceRefSchema = z.object({
+  kind: z.enum([
+    "research_run",
+    "research_evidence",
+    "research_claim",
+    "knowledge_doc",
+    "project_note",
+    "project_file",
+    "connector_resource",
+    "conversation",
+  ]),
+  refId: z.string().trim().min(1).max(200),
+  revision: z.string().trim().max(80).optional(),
+  title: z.string().trim().max(240).optional(),
+  url: z.string().trim().max(1000).optional(),
+});
+
+export const ArtifactCreateSchema = z
+  .object({
+    workspaceId: z.string().trim().min(3).max(80).optional(),
+    projectId: z.string().trim().min(3).max(80).optional(),
+    folderId: z.string().trim().min(3).max(80).optional(),
+    conversationId: z.string().trim().min(3).max(80).optional(),
+    researchId: z.string().trim().min(3).max(120).optional(),
+    name: z.string().trim().min(1).max(200),
+    description: z.string().trim().max(1000).optional().default(""),
+    artifactType: z.enum(ARTIFACT_TYPES),
+    contentFormat: z
+      .enum(["markdown", "json", "html", "code", "workbook", "presentation", "dataset", "chart", "diagram"])
+      .optional(),
+    contentText: z.string().max(400_000).optional(),
+    structuredData: z.unknown().optional(),
+    creationMethod: z.enum(ARTIFACT_CREATION_METHODS).optional().default("blank"),
+    templateId: z.string().trim().min(2).max(120).optional(),
+    sourceRefs: z.array(ArtifactSourceRefSchema).max(40).optional().default([]),
+    tags: z.array(z.string().trim().min(1).max(40)).max(20).optional().default([]),
+  })
+  .strict();
+
+export const ArtifactUpdateSchema = z
+  .object({
+    name: z.string().trim().min(1).max(200).optional(),
+    description: z.string().trim().max(1000).optional(),
+    folderId: z.string().trim().min(3).max(80).optional().nullable(),
+    projectId: z.string().trim().min(3).max(80).optional().nullable(),
+    contentText: z.string().max(400_000).optional(),
+    structuredData: z.unknown().optional(),
+    changeSummary: z.string().trim().max(300).optional(),
+    tags: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
+    favorite: z.boolean().optional(),
+    pinned: z.boolean().optional(),
+    status: z.enum(ARTIFACT_STATUSES).optional(),
+    action: z.enum(["restore_version", "duplicate", "ai_edit"]).optional(),
+    version: z.number().int().min(1).optional(),
+    aiEditInstruction: z.string().trim().min(1).max(4000).optional(),
+    selectedSnippet: z.string().max(20_000).optional(),
+    editOperation: z
+      .enum(["rewrite", "expand", "shorten", "change_tone", "translate", "summarize", "outline", "custom"])
+      .optional(),
+    allowPaidModel: z.boolean().optional().default(false),
+  })
+  .strict();
+
+export const ArtifactGenerateSchema = z
+  .object({
+    artifactType: z.enum(ARTIFACT_TYPES),
+    name: z.string().trim().min(1).max(200).optional(),
+    prompt: z.string().trim().max(8000).optional(),
+    templateId: z.string().trim().min(2).max(120).optional(),
+    workspaceId: z.string().trim().min(3).max(80).optional(),
+    projectId: z.string().trim().min(3).max(80).optional(),
+    conversationId: z.string().trim().min(3).max(80).optional(),
+    messageIds: z.array(z.string().trim().min(3).max(80)).max(30).optional(),
+    researchId: z.string().trim().min(3).max(120).optional(),
+    kbIds: z.array(z.string().trim().min(3).max(80)).max(12).optional(),
+    documentIds: z.array(z.string().trim().min(3).max(80)).max(20).optional(),
+    noteIds: z.array(z.string().trim().min(3).max(80)).max(20).optional(),
+    model: z.string().trim().min(1).max(160).optional().default("auto"),
+    allowPaidModel: z.boolean().optional().default(false),
+    mockMode: z.boolean().optional().default(false),
+  })
+  .strict();
+
+export const DataAnalysisRequestSchema = z
+  .object({
+    artifactId: z.string().trim().min(3).max(80).optional(),
+    csvText: z.string().max(500_000).optional(),
+    jsonRows: z.array(z.record(z.string(), z.unknown())).max(2000).optional(),
+    operation: z.enum(["profile", "transform", "pivot", "correlate", "quality"]).default("profile"),
+    selectColumns: z.array(z.string().trim().min(1).max(120)).max(50).optional(),
+    renameColumns: z.record(z.string(), z.string().trim().min(1).max(120)).optional(),
+    filterColumn: z.string().trim().max(120).optional(),
+    filterOp: z.enum(["eq", "neq", "contains", "gt", "lt"]).optional(),
+    filterValue: z.string().max(200).optional(),
+    deduplicate: z.boolean().optional().default(false),
+    groupByColumn: z.string().trim().max(120).optional(),
+    valueColumn: z.string().trim().max(120).optional(),
+    aggregation: z.enum(["sum", "avg", "count", "min", "max"]).optional(),
+    compareColumn: z.string().trim().max(120).optional(),
+    persistAsArtifact: z.boolean().optional().default(false),
+    artifactName: z.string().trim().max(200).optional(),
+    projectId: z.string().trim().min(3).max(80).optional(),
+  })
+  .strict();
+
+export const ChartGenerateSchema = z
+  .object({
+    chartType: z.enum(CHART_TYPES),
+    title: z.string().trim().min(1).max(180),
+    xLabel: z.string().trim().max(80).optional(),
+    yLabel: z.string().trim().max(80).optional(),
+    labels: z.array(z.string().max(120)).min(1).max(200),
+    series: z
+      .array(
+        z.object({
+          name: z.string().trim().min(1).max(80),
+          values: z.array(z.number().finite()).max(200),
+          color: z.string().trim().max(32).optional(),
+        })
+      )
+      .min(1)
+      .max(12),
+    persistAsArtifact: z.boolean().optional().default(true),
+    projectId: z.string().trim().min(3).max(80).optional(),
+  })
+  .strict();
+
+export const AutomationCreateSchema = z
+  .object({
+    workspaceId: z.string().trim().min(3).max(80).optional(),
+    projectId: z.string().trim().min(3).max(80).optional(),
+    name: z.string().trim().min(1).max(160),
+    description: z.string().trim().max(800).optional().default(""),
+    automationType: z.enum(AUTOMATION_TYPES),
+    trigger: z.object({
+      mode: z.enum(["schedule", "manual", "event"]).default("schedule"),
+      frequency: z.enum(SCHEDULE_FREQUENCIES).optional().default("daily"),
+      intervalMinutes: z.number().int().min(5).max(43_200).optional(),
+      runAtIso: z.string().trim().max(60).optional(),
+      hourUtc: z.number().int().min(0).max(23).optional().default(9),
+      minuteUtc: z.number().int().min(0).max(59).optional().default(0),
+      dayOfWeek: z.number().int().min(0).max(6).optional(),
+      dayOfMonth: z.number().int().min(1).max(28).optional(),
+      cronExpression: z.string().trim().max(80).optional(),
+      timezone: z.string().trim().min(1).max(60).default("UTC"),
+      missedRunPolicy: z.enum(MISSED_RUN_POLICIES).default("skip"),
+      maxCatchUpRuns: z.number().int().min(0).max(1).default(1),
+      allowOverlap: z.boolean().default(false),
+      eventTypes: z.array(z.string().trim().max(80)).max(12).optional(),
+      eventResourceId: z.string().trim().max(120).optional(),
+    }),
+    action: z.object({
+      targetResearchTopic: z.string().trim().max(2000).optional(),
+      researchPreset: z.string().trim().max(40).optional(),
+      workflowId: z.string().trim().max(80).optional(),
+      connectorInstanceId: z.string().trim().max(80).optional(),
+      kbId: z.string().trim().max(80).optional(),
+      resourceIds: z.array(z.string().trim().max(300)).max(40).optional(),
+      artifactType: z.enum(ARTIFACT_TYPES).optional(),
+      artifactTemplateId: z.string().trim().max(120).optional(),
+      agentId: z.string().trim().max(80).optional(),
+      inputs: z.record(z.string(), z.unknown()).optional(),
+      model: z.string().trim().max(160).optional(),
+      notifyOnComplete: z.boolean().optional().default(true),
+      notifyOnFailure: z.boolean().optional().default(true),
+      externalDeliveryChannel: z.enum(["none", "email", "slack", "teams"]).optional().default("none"),
+      externalDeliveryConnectorId: z.string().trim().max(80).optional(),
+      externalDeliveryDestination: z.string().trim().max(200).optional(),
+    }),
+    budget: z
+      .object({
+        maxRunsPerDay: z.number().int().min(1).max(50).default(10),
+        maxDurationMs: z.number().int().min(5000).max(300_000).default(120_000),
+        maxModelCalls: z.number().int().min(1).max(24).default(8),
+        maxTokens: z.number().int().min(512).max(128_000).default(24_000),
+        allowPaidModel: z.boolean().default(false),
+        requireApprovalForExternalWrites: z.boolean().default(true),
+      })
+      .optional(),
+    enabled: z.boolean().optional().default(true),
+  })
+  .strict();
+
+export const AutomationUpdateSchema = AutomationCreateSchema.partial().extend({
+  paused: z.boolean().optional(),
+  actionCommand: z.enum(["enable", "disable", "pause", "resume", "run_now", "tick_due", "cancel_run"]).optional(),
+  runId: z.string().trim().min(3).max(80).optional(),
+});
+
+export const NotificationActionSchema = z
+  .object({
+    action: z.enum(["mark_read", "mark_all_read", "dismiss"]),
+    notificationId: z.string().trim().min(3).max(80).optional(),
+  })
+  .strict();
+
+export const NotificationPreferencesPatchSchema = z
+  .object({
+    inAppEnabled: z.boolean().optional(),
+    notifyOnResearchComplete: z.boolean().optional(),
+    notifyOnArtifactGenerated: z.boolean().optional(),
+    notifyOnAutomationRun: z.boolean().optional(),
+    notifyOnApprovalRequired: z.boolean().optional(),
+    externalDeliveryEnabled: z.boolean().optional(),
+    defaultExternalChannel: z.enum(["none", "email", "slack", "teams"]).optional(),
   })
   .strict();

@@ -93,17 +93,32 @@ export function resolveEffectivePermittedToolIds(params: {
   agent: AgentRecord;
   projectPolicy?: ProjectAgentPolicyContract;
   parentAllowedToolIds?: ReadonlySet<string>;
+  explicitMcpToolIds?: ReadonlyArray<string>;
+  projectId?: string;
   registry?: ToolRegistry;
 }): Set<string> {
   const registry = params.registry ?? defaultToolRegistry;
   const available = registry
-    .listAll(params.actor)
+    .listAll(params.actor, {
+      projectId: params.projectId,
+      permittedConnectorIds: params.projectPolicy?.allowedConnectorIds,
+      permittedMcpServerIds: params.projectPolicy?.allowedMcpServerIds,
+    })
     .filter((t) => t.availability === "AVAILABLE" && t.riskClass !== "UNAVAILABLE");
   const availableIds = new Set(available.map((t) => t.id));
 
   let permitted = new Set(
     params.agent.enabledTools.filter((id) => availableIds.has(id))
   );
+
+  // Allow explicitly user-selected authorized MCP tools at top-level only (never union during delegation)
+  if (!params.parentAllowedToolIds && params.explicitMcpToolIds?.length) {
+    for (const id of params.explicitMcpToolIds) {
+      if (id.startsWith("mcp.") && availableIds.has(id)) {
+        permitted.add(id);
+      }
+    }
+  }
 
   // Intersect with project policy if configured (never union permissions upward)
   if (params.projectPolicy?.allowedToolNames) {
@@ -241,17 +256,25 @@ export class ToolExecutor {
           toolId,
           requestedAction: `${meta.name} (${toolId})`,
           affectedResource:
-            typeof argumentsJson.projectId === "string"
-              ? `project:${argumentsJson.projectId}`
-              : typeof argumentsJson.noteId === "string"
-                ? `note:${argumentsJson.noteId}`
-                : ctx.projectId
-                  ? `project:${ctx.projectId}`
-                  : undefined,
+            typeof argumentsJson.connectorInstanceId === "string"
+              ? `connector:${argumentsJson.connectorInstanceId}:${String(argumentsJson.operation ?? toolId)}`
+              : typeof argumentsJson.projectId === "string"
+                ? `project:${argumentsJson.projectId}`
+                : typeof argumentsJson.noteId === "string"
+                  ? `note:${argumentsJson.noteId}`
+                  : ctx.projectId
+                    ? `project:${ctx.projectId}`
+                    : undefined,
           argumentsJson,
           argsHash,
           expectedSideEffect: meta.sideEffect,
-          destination: meta.externalTransmission ? "external_service" : undefined,
+          destination: meta.externalTransmission
+            ? typeof argumentsJson.connectorInstanceId === "string"
+              ? `connector:${argumentsJson.connectorInstanceId}`
+              : tool.pluginId
+                ? `integration:${tool.pluginId}`
+                : "external_service"
+            : undefined,
           riskClass: meta.riskClass,
         });
         this.execRepo.appendEvent(
@@ -319,7 +342,7 @@ export class ToolExecutor {
                 ctx.signal.aborted
                   ? `Tool "${toolId}" cancelled`
                   : `Tool "${toolId}" timed out after ${meta.timeoutMs}ms`,
-                ctx.signal.aborted ? "research_cancelled" : "timeout",
+                ctx.signal.aborted ? "research_cancelled" : "provider_timeout",
                 { retryable: false }
               )
             );
@@ -355,7 +378,7 @@ export class ToolExecutor {
       const durationMs = Date.now() - started;
       const isCancelled =
         ctx.signal.aborted || (err instanceof ResearchError && err.kind === "research_cancelled");
-      const isTimeout = err instanceof ResearchError && err.kind === "timeout";
+      const isTimeout = err instanceof ResearchError && err.kind === "provider_timeout";
       const safeMsg = err instanceof Error ? err.message.slice(0, 300) : "Tool execution failed";
       const status = isCancelled ? "CANCELLED" : isTimeout ? "TIMED_OUT" : "FAILED";
 

@@ -223,7 +223,7 @@ export class SqliteExecutionRepository {
   requireExecution(actor: AuthenticatedActor, executionId: string): AgentExecutionRecord {
     const found = this.getExecution(actor, executionId);
     if (!found) {
-      throw new ResearchError(`Execution not found: ${executionId}`, "not_found", { statusCode: 404 });
+      throw new ResearchError(`Execution not found: ${executionId}`, "invalid_request", { statusCode: 404 });
     }
     return found;
   }
@@ -475,7 +475,7 @@ export class SqliteExecutionRepository {
       )
       .run(id, executionId, actor.ownerScope, seq, eventType, summary, JSON.stringify(payload), now);
 
-    getApplicationEventBus().publish({
+    getApplicationEventBus().emit({
       eventType,
       resourceId: executionId,
       actorScope: actor.ownerScope,
@@ -571,7 +571,7 @@ export class SqliteExecutionRepository {
       .prepare("SELECT * FROM tool_invocations WHERE id = ? AND owner_scope = ?")
       .get(invocationId, actor.ownerScope) as Record<string, unknown> | undefined;
     if (!row) {
-      throw new ResearchError(`Tool invocation not found: ${invocationId}`, "not_found", { statusCode: 404 });
+      throw new ResearchError(`Tool invocation not found: ${invocationId}`, "invalid_request", { statusCode: 404 });
     }
     const now = new Date().toISOString();
     this.db
@@ -752,7 +752,7 @@ export class SqliteExecutionRepository {
     assertPermission(actor, "tools:invoke");
     const existing = this.getApproval(actor, approvalId);
     if (!existing) {
-      throw new ResearchError("Approval record not found", "not_found", { statusCode: 404 });
+      throw new ResearchError("Approval record not found", "invalid_request", { statusCode: 404 });
     }
     if (existing.status !== "PENDING") {
       throw new ResearchError(`Approval already resolved as ${existing.status}`, "invalid_request", {

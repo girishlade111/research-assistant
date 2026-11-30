@@ -20,14 +20,14 @@ import { formatMemoryContextBlock, retrieveRelevantMemories } from "../memory/se
 import { buildSeedCatalog } from "../models/registry";
 import { generateAIResponse } from "../providers";
 import { SqliteProjectRepository } from "../projects/repository";
-import { routeModelForTask } from "../routing/router";
+import { assertRoutingDecision, routeModelForTask } from "../routing/router";
 import { wrapUntrustedSource } from "../security/prompt-defense";
 import { assertPermission } from "../security/authz";
 import { SqliteSkillRepository } from "../skills/repository";
 import { substituteSkillVariables } from "../skills/parser";
 import { resolveEffectivePermittedToolIds, ToolExecutor } from "../tools/executor";
 import { defaultToolRegistry } from "../tools/registry";
-import { recordUsageLedgerEntry } from "../usage/repository";
+import { getUsageRepository } from "../usage/repository";
 import type { ApiKeys, LLMMessage, ProviderId } from "../types";
 import { createEmptyExecutionUsage, SqliteExecutionRepository } from "./executions";
 import { SqliteAgentRepository } from "./repository";
@@ -151,6 +151,7 @@ export interface RunAgentExecutionParams {
   skillIds?: string[];
   skillInputs?: Record<string, unknown>;
   conversationHistory?: LLMMessage[];
+  explicitMcpToolIds?: string[];
   modelOverride?: string;
   providerOverride?: ProviderId;
   allowPaidModel?: boolean;
@@ -250,46 +251,50 @@ export class AgentRunner {
           { statusCode: 400 }
         );
       }
-      skillBlocks.push(wrapUntrustedSource(sub.resolvedText.slice(0, 3000), `skill:${skill.slug}@v${skill.activeVersion}`));
+      skillBlocks.push(
+        wrapUntrustedSource({
+          sourceId: skill.id,
+          title: `skill:${skill.slug}@v${skill.activeVersion}`,
+          domain: "local-skill",
+          originKind: "uploaded_document",
+          content: sub.resolvedText.slice(0, 3000),
+        })
+      );
     }
 
-    // Knowledge retrieval re-checking ownership at runtime
+    const kbRepo = new SqliteKnowledgeRepository();
+    const candidateKbIds = Array.from(
+      new Set([...(params.kbIds ?? []), ...agent.knowledgeConfig.allowedKbIds])
+    ).filter((id) => Boolean(kbRepo.getKnowledgeBase(actor, id)));
+
+    let scopedKbIds = candidateKbIds;
+    if (scopedKbIds.length === 0 && agent.knowledgeConfig.includeProjectResources && effectiveProjectId) {
+      scopedKbIds = kbRepo
+        .listKnowledgeBases(actor, { projectId: effectiveProjectId })
+        .map((kb) => kb.id)
+        .slice(0, 6);
+    }
+
     let knowledgeBlock = "";
     const knowledgeCitations: NonNullable<AgentExecutionRecord["citations"]> = [];
-    if (agent.knowledgeConfig.enabled) {
-      const kbRepo = new SqliteKnowledgeRepository();
-      const candidateKbIds = Array.from(
-        new Set([...(params.kbIds ?? []), ...agent.knowledgeConfig.allowedKbIds])
-      ).filter((id) => Boolean(kbRepo.getKnowledgeBase(actor, id)));
-
-      // If KB access enabled & no explicit list given inside a project, auto-include owned project KBs
-      let scopedKbIds = candidateKbIds;
-      if (scopedKbIds.length === 0 && agent.knowledgeConfig.includeProjectResources && effectiveProjectId) {
-        scopedKbIds = kbRepo
-          .listKnowledgeBases(actor, { projectId: effectiveProjectId })
-          .map((kb) => kb.id)
-          .slice(0, 6);
-      }
-
-      if (scopedKbIds.length > 0) {
-        const rag = await assembleKnowledgeContext({
-          actor,
-          query: params.prompt,
-          kbIds: scopedKbIds,
-          projectId: effectiveProjectId,
-          workspaceId: params.workspaceId ?? agent.workspaceId,
-          conversationId: params.conversationId,
-          strategy: agent.knowledgeConfig.retrievalStrategy ?? "auto",
-          tokenBudget: 3000,
+    if (agent.knowledgeConfig.enabled && scopedKbIds.length > 0) {
+      const rag = await assembleKnowledgeContext({
+        actor,
+        query: params.prompt,
+        kbIds: scopedKbIds,
+        projectId: effectiveProjectId,
+        workspaceId: params.workspaceId ?? agent.workspaceId,
+        conversationId: params.conversationId,
+        strategy: agent.knowledgeConfig.retrievalStrategy ?? "auto",
+        maxTokenBudget: 3000,
+      });
+      knowledgeBlock = rag.contextText;
+      for (const c of rag.citations) {
+        knowledgeCitations.push({
+          label: c.label,
+          sourceTitle: c.sourceTitle,
+          url: c.sourceUrl,
         });
-        knowledgeBlock = rag.contextBlock;
-        for (const c of rag.citations) {
-          knowledgeCitations.push({
-            label: c.label,
-            sourceTitle: c.sourceTitle,
-            url: c.sourceUrl,
-          });
-        }
       }
     }
 
@@ -299,17 +304,17 @@ export class AgentRunner {
       const memRepo = new SqliteMemoryRepository();
       const prefs = memRepo.getPreferences(actor);
       if (prefs.memoryEnabled) {
-        const personalMemories =
+        const personalRes =
           agent.memoryConfig.allowPersonalMemory &&
           (agent.memoryConfig.mode === "personal" || agent.memoryConfig.mode === "all_authorized")
             ? retrieveRelevantMemories({
                 actor,
                 query: params.prompt,
-                memoryScopeMode: "personal",
-                limit: 5,
-              }).memories
-            : [];
-        const projectMemories =
+                mode: "personal",
+                maxItems: 5,
+              })
+            : null;
+        const projectRes =
           agent.memoryConfig.allowProjectMemory &&
           effectiveProjectId &&
           (agent.memoryConfig.mode === "project" || agent.memoryConfig.mode === "all_authorized")
@@ -317,10 +322,10 @@ export class AgentRunner {
                 actor,
                 query: params.prompt,
                 projectId: effectiveProjectId,
-                memoryScopeMode: "project",
-                limit: 6,
-              }).memories
-            : [];
+                mode: "project",
+                maxItems: 6,
+              })
+            : null;
         const agentMemories = agent.memoryConfig.allowAgentMemory
           ? memRepo.listMemories(actor, {
               scope: "agent",
@@ -329,9 +334,21 @@ export class AgentRunner {
               limit: 6,
             })
           : [];
-        const combined = [...personalMemories, ...projectMemories, ...agentMemories];
+        const combined = [
+          ...(personalRes?.memories ?? []),
+          ...(projectRes?.memories ?? []),
+          ...agentMemories,
+        ];
         if (combined.length > 0) {
-          memoryBlock = formatMemoryContextBlock(combined);
+          memoryBlock = formatMemoryContextBlock({
+            memories: combined,
+            foundCount: combined.length,
+            includedCount: combined.length,
+            omittedCount: 0,
+            estimatedTokens: 0,
+            conflictWarnings: [],
+            memoryEnabled: true,
+          });
         }
       }
     }
@@ -339,9 +356,15 @@ export class AgentRunner {
     // Conversation branch summary injection if in a conversation
     let summaryBlock = "";
     if (params.conversationId) {
-      const sum = new SqliteConversationSummaryRepository().getSummary(actor, params.conversationId);
+      const sum = new SqliteConversationSummaryRepository().getSummary(actor, params.conversationId, "main");
       if (sum && !sum.stale && sum.summaryMarkdown) {
-        summaryBlock = wrapUntrustedSource(sum.summaryMarkdown.slice(0, 1800), "conversation-branch-summary");
+        summaryBlock = wrapUntrustedSource({
+          sourceId: params.conversationId,
+          title: "conversation-branch-summary",
+          domain: "local-summary",
+          originKind: "uploaded_document",
+          content: sum.summaryMarkdown.slice(0, 1800),
+        });
       }
     }
 
@@ -471,15 +494,22 @@ export class AgentRunner {
         agent,
         projectPolicy: ctxData.projectPolicy,
         parentAllowedToolIds: params.parentPermittedToolIds,
+        explicitMcpToolIds: params.explicitMcpToolIds,
+        projectId: params.projectId ?? agent.projectId,
       });
 
       const declarations = defaultToolRegistry.listDeclarations(
         params.actor,
-        Array.from(permittedToolIds)
+        Array.from(permittedToolIds),
+        {
+          projectId: params.projectId ?? agent.projectId,
+          permittedConnectorIds: ctxData.projectPolicy?.allowedConnectorIds,
+          permittedMcpServerIds: ctxData.projectPolicy?.allowedMcpServerIds,
+        }
       );
 
       const env = getEngineEnvConfig();
-      const routed = routeModelForTask({
+      const decision = routeModelForTask({
         requestedModel: params.modelOverride ?? agent.aiConfig.preferredModel,
         preferredProvider: (params.providerOverride ?? agent.aiConfig.preferredProvider ?? "auto") as "auto" | ProviderId,
         strategy: agent.aiConfig.routingStrategy ?? "balanced",
@@ -491,13 +521,14 @@ export class AgentRunner {
         catalog: buildSeedCatalog(),
         apiKeys: params.apiKeys,
       });
+      const selectedModel = assertRoutingDecision(decision);
 
       this.execRepo.appendEvent(
         params.actor,
         exec.id,
         "model_selected",
-        `Selected ${routed.selected.provider}/${routed.selected.id}`,
-        { model: routed.selected.id, provider: routed.selected.provider }
+        `Selected ${selectedModel.provider}/${selectedModel.id}`,
+        { model: selectedModel.id, provider: selectedModel.provider }
       );
 
       if (params.mockMode) {
@@ -567,6 +598,8 @@ export class AgentRunner {
               projectId: params.projectId ?? agent.projectId,
               agentId: agent.id,
               executionId: exec.id,
+              permittedConnectorIds: ctxData.projectPolicy?.allowedConnectorIds,
+              permittedMcpServerIds: ctxData.projectPolicy?.allowedMcpServerIds,
               signal: params.signal ?? new AbortController().signal,
               permissions: params.actor.permissions,
               apiKeys: params.apiKeys,
@@ -614,8 +647,8 @@ export class AgentRunner {
       }
 
       let finalModelContent = "";
-      let modelUsed = routed.selected.id;
-      let providerUsed = routed.selected.provider;
+      let modelUsed = selectedModel.id;
+      let providerUsed: string = selectedModel.provider;
 
       while (true) {
         budget.checkDurationAndCost();
@@ -667,8 +700,8 @@ export class AgentRunner {
 
         const stepStart = new Date().toISOString();
         const aiRes = await generateAIResponse({
-          model: routed.selected.id,
-          provider: routed.selected.provider as ProviderId,
+          model: selectedModel.id,
+          provider: selectedModel.provider as ProviderId,
           messages: loopMessages,
           stream: false,
           apiKeys: params.apiKeys,
@@ -691,20 +724,21 @@ export class AgentRunner {
           actualCostUsd: aiRes.actualCostUsd ?? null,
         });
 
-        recordUsageLedgerEntry(params.actor, {
+        getUsageRepository().recordUsage(params.actor, {
           conversationId: params.conversationId,
-          provider: aiRes.provider,
-          model: aiRes.model_used,
-          requestedModel: aiRes.requested_model,
+          providerId: aiRes.provider,
+          requestedModel: aiRes.requested_model ?? selectedModel.id,
+          actualModel: aiRes.model_used,
           taskCategory: "agent_execution",
-          promptTokens: aiRes.usage.prompt_tokens,
-          completionTokens: aiRes.usage.completion_tokens,
-          reasoningTokens: aiRes.usage.reasoning_tokens,
+          inputTokens: aiRes.usage.prompt_tokens,
+          outputTokens: aiRes.usage.completion_tokens,
+          reasoningTokens: aiRes.usage.reasoning_tokens ?? null,
+          cachedTokens: aiRes.usage.cached_tokens ?? null,
           totalTokens: aiRes.usage.total_tokens,
           actualCostUsd: aiRes.actualCostUsd ?? null,
           estimatedCostUsd: aiRes.estimatedCostUsd ?? null,
-          durationMs: aiRes.durationMs,
-          status: "completed",
+          durationMs: aiRes.durationMs ?? 0,
+          status: "COMPLETED",
         });
 
         completedStepsCount += 1;
@@ -825,6 +859,8 @@ export class AgentRunner {
             projectId: params.projectId ?? agent.projectId,
             agentId: agent.id,
             executionId: exec.id,
+            permittedConnectorIds: ctxData.projectPolicy?.allowedConnectorIds,
+            permittedMcpServerIds: ctxData.projectPolicy?.allowedMcpServerIds,
             signal: params.signal ?? new AbortController().signal,
             permissions: params.actor.permissions,
             apiKeys: params.apiKeys,

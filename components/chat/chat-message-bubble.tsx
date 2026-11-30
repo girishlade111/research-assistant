@@ -328,6 +328,7 @@ export const ChatMessageBubble = memo(
 
               {meta?.model && (
                 <span className="ml-auto font-mono text-[11px] text-muted-foreground/70">
+                  {meta.agentName ? `${meta.agentName} v${meta.agentVersion ?? 1} · ` : ""}
                   {meta.isFallback && meta.requestedModel && meta.requestedModel !== "auto"
                     ? `${meta.requestedModel.split("/").pop()} -> ${meta.model.split("/").pop()}`
                     : meta.model.split("/").pop()}

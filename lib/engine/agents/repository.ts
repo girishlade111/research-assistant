@@ -269,7 +269,7 @@ export class SqliteAgentRepository {
   requireAgent(actor: AuthenticatedActor, agentId: string): AgentRecord {
     const found = this.getAgent(actor, agentId);
     if (!found) {
-      throw new ResearchError(`Agent not found: ${agentId}`, "not_found", { statusCode: 404 });
+      throw new ResearchError(`Agent not found: ${agentId}`, "invalid_request", { statusCode: 404 });
     }
     return found;
   }
@@ -647,7 +647,7 @@ export class SqliteAgentRepository {
     const versions = this.listVersions(actor, agentId);
     const target = versions.find((v) => v.versionNumber === versionNumber);
     if (!target) {
-      throw new ResearchError(`Version ${versionNumber} not found for agent ${agentId}`, "not_found", {
+      throw new ResearchError(`Version ${versionNumber} not found for agent ${agentId}`, "invalid_request", {
         statusCode: 404,
       });
     }

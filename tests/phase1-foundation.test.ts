@@ -284,7 +284,9 @@ describe("Phase 1: Engineering Foundation (Migrations, Conversations, AuthZ, Set
     expect(capJson.capabilities.conversations.status).toBe("AVAILABLE");
     expect(capJson.capabilities.projects.status).toBe("AVAILABLE");
     expect(capJson.capabilities.knowledge_bases.status).toBe("AVAILABLE");
-    expect(capJson.capabilities.agents.status).toBe("PLANNED");
+    expect(capJson.capabilities.agents.status).toBe("AVAILABLE");
+    expect(capJson.capabilities.plugins.status).toBe("AVAILABLE");
+    expect(capJson.capabilities.automations.status).toBe("AVAILABLE");
 
     const openApiRes = await getOpenApi(
       new Request("https://app.example.com/api/openapi.json", { headers: operatorHeaders })

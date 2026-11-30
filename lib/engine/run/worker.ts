@@ -23,6 +23,7 @@ import { parseRunCheckpoint } from "./checkpoints";
 import { getResearchEventHub } from "./events";
 import { getResearchRepository, type ResearchRepository } from "./store";
 import { SqliteExecutionRepository } from "../agents/executions";
+import { SqliteAutomationRepository } from "../automations/repository";
 
 const WORKER_ID = `worker_${process.pid}_${crypto.randomUUID().slice(0, 6)}`;
 const LEASE_MS = 180_000;
@@ -451,6 +452,11 @@ export function recoverStaleJobsOnStartup(
       new SqliteExecutionRepository().recoverInterruptedExecutionsOnStartup();
     } catch {
       // Non-fatal if executions table not yet initialized
+    }
+    try {
+      new SqliteAutomationRepository().recoverInterruptedAutomationsOnStartup();
+    } catch {
+      // Non-fatal if automations table not yet initialized
     }
     const stale = repo.listStaleRuns(nowIso);
     for (const run of stale) {

@@ -605,14 +605,15 @@ describe("Phase 5: Knowledge & Memory", () => {
     expect(caps.capabilities.knowledge_embeddings.status).toBe("NOT_CONFIGURED");
     expect(caps.capabilities.knowledge_semantic_search.status).toBe("NOT_CONFIGURED");
     expect(caps.capabilities.memory_personal.status).toBe("AVAILABLE");
-    expect(caps.capabilities.agents.status).toBe("PLANNED");
+    expect(caps.capabilities.agents.status).toBe("AVAILABLE");
+    expect(caps.capabilities.plugins.status).toBe("AVAILABLE");
 
     const openApiRes = await getOpenApiRoute(
       new Request("https://app.example.com/api/openapi.json", { headers: opHeaders })
     );
     expect(openApiRes.status).toBe(200);
     const spec = await openApiRes.json();
-    expect(spec.info.version).toBe("0.6.0-phase5");
+    expect(spec.info.version).toBe("0.9.0-phase8");
     expect(spec.paths["/api/knowledge"]).toBeTruthy();
     expect(spec.paths["/api/memory"]).toBeTruthy();
   });

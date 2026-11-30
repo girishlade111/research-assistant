@@ -39,6 +39,8 @@ export interface IngestDocumentInput {
   savedSourceId?: string;
   researchId?: string;
   evidenceId?: string;
+  connectorInstanceId?: string;
+  externalResourceId?: string;
   sourceUrl?: string;
   language?: string;
   pageCount?: number;
@@ -363,11 +365,24 @@ async function resolveAuthorizedSourceContent(
   }
 
   if (input.sourceType === "connector") {
-    throw new ResearchError(
-      "External connector ingestion (Drive/Notion/GitHub/Slack) is planned for Phase 7",
-      "invalid_request",
-      { statusCode: 501, retryable: false }
-    );
+    const text = input.contentText ?? "";
+    if (!text.trim()) {
+      throw new ResearchError("Connector resource contentText is required", "invalid_request", {
+        statusCode: 400,
+        retryable: false,
+      });
+    }
+    return {
+      title: (input.title || input.fileName || "Connector Document").slice(0, 240),
+      fileName: input.fileName,
+      mimeType: input.mimeType || "text/plain",
+      rawText: text,
+      sizeBytes: Buffer.byteLength(text, "utf8"),
+      resourceRefId: input.externalResourceId ?? input.connectorInstanceId,
+      projectId: kb.projectId,
+      sourceUrl: input.sourceUrl,
+      truncated: Boolean(input.truncated),
+    };
   }
 
   // Validate project link if kb is project-scoped and resource was uploaded directly

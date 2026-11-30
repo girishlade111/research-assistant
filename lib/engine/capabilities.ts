@@ -76,6 +76,43 @@ export async function evaluatePlatformCapabilities(): Promise<{
     (id) => embeddingCapableIds.has(id) && Boolean(envKeysMap[id])
   );
 
+  let mcpRemoteConnected = false;
+  let mcpServersConfigured = false;
+  let googleConfigured = Boolean(process.env.GOOGLE_OAUTH_CLIENT_ID?.trim());
+  let microsoftConfigured = Boolean(process.env.MICROSOFT_OAUTH_CLIENT_ID?.trim());
+  let notionConfigured = Boolean(process.env.NOTION_OAUTH_CLIENT_ID?.trim());
+  let githubConfigured = Boolean(process.env.GITHUB_OAUTH_CLIENT_ID?.trim());
+  let slackConfigured = Boolean(process.env.SLACK_OAUTH_CLIENT_ID?.trim());
+  let openaiConfigured = Boolean(envKeysMap.openai);
+
+  if (dbHealth.healthy) {
+    try {
+      const db = (repo as unknown as { getDatabaseHandle?: () => import("node:sqlite").DatabaseSync }).getDatabaseHandle?.();
+      if (db) {
+        const mcpRows = db
+          .prepare("SELECT status, enabled FROM mcp_servers WHERE status != 'ARCHIVED'")
+          .all() as Array<{ status: string; enabled: number }>;
+        mcpServersConfigured = mcpRows.length > 0;
+        mcpRemoteConnected = mcpRows.some((r) => r.enabled === 1 && r.status === "CONNECTED");
+
+        const connRows = db
+          .prepare("SELECT provider_key, status, enabled FROM connector_instances WHERE status != 'ARCHIVED'")
+          .all() as Array<{ provider_key: string; status: string; enabled: number }>;
+        for (const r of connRows) {
+          if (!r.enabled || r.status !== "CONNECTED") continue;
+          if (r.provider_key.startsWith("google_") || r.provider_key === "gmail") googleConfigured = true;
+          if (r.provider_key.startsWith("microsoft_")) microsoftConfigured = true;
+          if (r.provider_key === "notion") notionConfigured = true;
+          if (r.provider_key === "github") githubConfigured = true;
+          if (r.provider_key === "slack") slackConfigured = true;
+          if (r.provider_key === "openai_resources") openaiConfigured = true;
+        }
+      }
+    } catch {
+      // ignore on pre-v9 partial startup checks
+    }
+  }
+
   const registry = buildCapabilityRegistry({
     databaseReady: dbHealth.healthy,
     recoveryOk: recovery.ok,
@@ -86,6 +123,14 @@ export async function evaluatePlatformCapabilities(): Promise<{
     crawl4aiReady: crawl4ai.healthy,
     egressProxyReady,
     crawlRequireEgressProxy: env.crawlRequireEgressProxy,
+    mcpRemoteConnected,
+    mcpServersConfigured,
+    googleConfigured,
+    microsoftConfigured,
+    notionConfigured,
+    githubConfigured,
+    slackConfigured,
+    openaiConfigured,
   });
 
   return {

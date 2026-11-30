@@ -918,11 +918,11 @@ describe("Phase 4: Projects & Workspaces", () => {
     expect(caps.capabilities.workspaces.status).toBe("AVAILABLE");
     expect(caps.capabilities.projects.status).toBe("AVAILABLE");
     expect(caps.capabilities.knowledge_bases.status).toBe("AVAILABLE");
-    expect(caps.capabilities.agents.status).toBe("PLANNED");
-    expect(caps.capabilities.skills.status).toBe("PLANNED");
-    expect(caps.capabilities.plugins.status).toBe("PLANNED");
-    expect(caps.capabilities.connectors.status).toBe("PLANNED");
-    expect(caps.capabilities.automations.status).toBe("PLANNED");
+    expect(caps.capabilities.agents.status).toBe("AVAILABLE");
+    expect(caps.capabilities.skills.status).toBe("AVAILABLE");
+    expect(caps.capabilities.plugins.status).toBe("AVAILABLE");
+    expect(caps.capabilities.connectors.status).toBe("AVAILABLE");
+    expect(caps.capabilities.automations.status).toBe("AVAILABLE");
 
     const capRes = await getCapabilitiesRoute(
       new Request("https://app.example.com/api/capabilities", { headers: opHeaders })
@@ -934,7 +934,7 @@ describe("Phase 4: Projects & Workspaces", () => {
     );
     expect(apiRes.status).toBe(200);
     const spec = await apiRes.json();
-    expect(spec.info.version).toBe("0.6.0-phase5");
+    expect(spec.info.version).toBe("0.9.0-phase8");
     expect(spec.paths["/api/workspaces"]).toBeTruthy();
     expect(spec.paths["/api/projects/{projectId}/export"]).toBeTruthy();
   });

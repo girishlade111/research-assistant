@@ -24,6 +24,12 @@ import { ProjectDashboardDrawer } from "@/components/projects/project-dashboard-
 import { KnowledgeDrawer } from "@/components/knowledge/knowledge-drawer";
 import { KnowledgeContextBar } from "@/components/knowledge/knowledge-context-bar";
 import { MemoryManagerDialog } from "@/components/memory/memory-manager-dialog";
+import { AgentContextBar } from "@/components/agents/agent-context-bar";
+import { AgentsStudioDrawer } from "@/components/agents/agents-studio-drawer";
+import { IntegrationContextBar } from "@/components/integrations/integration-context-bar";
+import { IntegrationsHubDrawer } from "@/components/integrations/integrations-hub-drawer";
+import { ArtifactStudioDrawer } from "@/components/artifacts/artifact-studio-drawer";
+import { AutomationsDrawer } from "@/components/automations/automations-drawer";
 import { useMobile } from "@/hooks/use-mobile";
 import { useAppSettings } from "@/hooks/use-app-settings";
 import { useAiPlatform } from "@/hooks/use-ai-platform";
@@ -32,6 +38,9 @@ import { useResearchWorkspace } from "@/hooks/use-research-workspace";
 import { useProjects } from "@/hooks/use-projects";
 import { useKnowledgeBases } from "@/hooks/use-knowledge";
 import { useMemory } from "@/hooks/use-memory";
+import { useAgentsPlatform } from "@/hooks/use-agents";
+import { useIntegrationsPlatform } from "@/hooks/use-integrations";
+import { useProductivity } from "@/hooks/use-productivity";
 import type { ParsedFile } from "@/lib/engine/file-parser";
 import type { WorkflowMode } from "@/lib/engine/types";
 
@@ -91,7 +100,24 @@ export default function HomePage() {
     conversationId: chat.activeConversationId,
     onAuthRequired: () => setAuthRequired(true),
   });
+  const agentsPlatform = useAgentsPlatform({
+    projectId: proj.activeProjectId,
+    workspaceId: proj.activeWorkspaceId,
+    onAuthRequired: () => setAuthRequired(true),
+  });
+  const integrationsPlatform = useIntegrationsPlatform({
+    projectId: proj.activeProjectId,
+    workspaceId: proj.activeWorkspaceId,
+    onAuthRequired: () => setAuthRequired(true),
+  });
+  const productivity = useProductivity({
+    projectId: proj.activeProjectId,
+    workspaceId: proj.activeWorkspaceId,
+    onAuthRequired: () => setAuthRequired(true),
+  });
   const [pendingPlanFiles, setPendingPlanFiles] = useState<ParsedFile[]>([]);
+  const [studioOpen, setStudioOpen] = useState(false);
+  const [automationsOpen, setAutomationsOpen] = useState(false);
 
   const [sidebarOverride, setSidebarOverride] = useState<boolean | null>(null);
   const sidebarOpen = sidebarOverride ?? !isMobile;
@@ -103,6 +129,8 @@ export default function HomePage() {
   const [projectDashboardOpen, setProjectDashboardOpen] = useState(false);
   const [knowledgeOpen, setKnowledgeOpen] = useState(false);
   const [memoryOpen, setMemoryOpen] = useState(false);
+  const [agentsOpen, setAgentsOpen] = useState(false);
+  const [integrationsOpen, setIntegrationsOpen] = useState(false);
 
   const prevActiveProjectRef = useRef<string | null | undefined>(undefined);
   useEffect(() => {
@@ -170,6 +198,19 @@ export default function HomePage() {
         }
       : {}),
     useMemory: memory.preferences.memoryEnabled,
+    ...(agentsPlatform.activeAgentId ? { agentId: agentsPlatform.activeAgentId } : {}),
+    ...(agentsPlatform.selectedSkillIds.length > 0
+      ? { skillIds: agentsPlatform.selectedSkillIds }
+      : {}),
+    ...(integrationsPlatform.selectedExternalResources.length > 0
+      ? {
+          externalResources: integrationsPlatform.selectedExternalResources,
+          externalPrivacyAcknowledged: integrationsPlatform.privacyAcknowledged,
+        }
+      : {}),
+    ...(integrationsPlatform.selectedMcpToolIds.length > 0
+      ? { mcpToolIds: integrationsPlatform.selectedMcpToolIds }
+      : {}),
   };
 
   const handleUploadProjectFile = async (file: File) => {
@@ -278,6 +319,13 @@ export default function HomePage() {
           onOpenSettings={() => setSettingsOpen(true)}
           onOpenKnowledge={() => setKnowledgeOpen(true)}
           onOpenMemory={() => setMemoryOpen(true)}
+          onOpenAgents={() => setAgentsOpen(true)}
+          onOpenIntegrations={() => setIntegrationsOpen(true)}
+          onOpenStudio={() => setStudioOpen(true)}
+          onOpenAutomations={() => setAutomationsOpen(true)}
+          notifications={productivity.notifications}
+          unreadNotificationCount={productivity.unreadCount}
+          onActNotification={(action, id) => void productivity.actNotification(action, id)}
         />
 
         {chat.branches.length > 1 && !showHero && (
@@ -339,6 +387,20 @@ export default function HomePage() {
                 onOpenKnowledgeDrawer={() => setKnowledgeOpen(true)}
                 onOpenMemoryDialog={() => setMemoryOpen(true)}
                 onPickSuggestedQuestion={(q) => chat.setQuery(q)}
+              />
+
+              <IntegrationContextBar
+                connectedCount={integrationsPlatform.connectors.filter((c) => c.status === "CONNECTED").length}
+                mcpConnectedCount={integrationsPlatform.mcpServers.filter((s) => s.status === "CONNECTED").length}
+                installedPluginCount={integrationsPlatform.installedPlugins.filter((p) => p.enabled).length}
+                pendingApprovalCount={integrationsPlatform.pendingApprovals.length}
+                selectedResources={integrationsPlatform.selectedExternalResources}
+                selectedMcpToolIds={integrationsPlatform.selectedMcpToolIds}
+                privacyAcknowledged={integrationsPlatform.privacyAcknowledged}
+                onTogglePrivacyAck={() => integrationsPlatform.setPrivacyAcknowledged((v) => !v)}
+                onRemoveResource={integrationsPlatform.toggleExternalResource}
+                onRemoveMcpTool={integrationsPlatform.toggleMcpToolId}
+                onOpenIntegrations={() => setIntegrationsOpen(true)}
               />
 
               {chat.workflowMode === "research" && (
@@ -433,6 +495,21 @@ export default function HomePage() {
             )}
 
             <div className="mx-auto w-full max-w-3xl px-4">
+              <AgentContextBar
+                agents={agentsPlatform.agents}
+                activeAgent={agentsPlatform.activeAgent}
+                skills={agentsPlatform.skills}
+                selectedSkillIds={agentsPlatform.selectedSkillIds}
+                tools={agentsPlatform.tools}
+                pendingApprovals={agentsPlatform.pendingApprovals}
+                onSelectAgent={agentsPlatform.setActiveAgentId}
+                onRemoveSkill={agentsPlatform.toggleSkillSelection}
+                onResolveApproval={(id, dec) => void agentsPlatform.resolveApproval(id, dec)}
+                onOpenStudio={() => setAgentsOpen(true)}
+              />
+            </div>
+
+            <div className="mx-auto w-full max-w-3xl px-4">
               <KnowledgeContextBar
                 knowledgeBases={knowledge.knowledgeBases}
                 selection={knowledge.contextSelection}
@@ -448,6 +525,22 @@ export default function HomePage() {
                 }
                 onOpenKnowledgeDrawer={() => setKnowledgeOpen(true)}
                 onOpenMemoryDialog={() => setMemoryOpen(true)}
+              />
+            </div>
+
+            <div className="mx-auto w-full max-w-3xl px-4">
+              <IntegrationContextBar
+                connectedCount={integrationsPlatform.connectors.filter((c) => c.status === "CONNECTED").length}
+                mcpConnectedCount={integrationsPlatform.mcpServers.filter((s) => s.status === "CONNECTED").length}
+                installedPluginCount={integrationsPlatform.installedPlugins.filter((p) => p.enabled).length}
+                pendingApprovalCount={integrationsPlatform.pendingApprovals.length}
+                selectedResources={integrationsPlatform.selectedExternalResources}
+                selectedMcpToolIds={integrationsPlatform.selectedMcpToolIds}
+                privacyAcknowledged={integrationsPlatform.privacyAcknowledged}
+                onTogglePrivacyAck={() => integrationsPlatform.setPrivacyAcknowledged((v) => !v)}
+                onRemoveResource={integrationsPlatform.toggleExternalResource}
+                onRemoveMcpTool={integrationsPlatform.toggleMcpToolId}
+                onOpenIntegrations={() => setIntegrationsOpen(true)}
               />
             </div>
 
@@ -713,6 +806,102 @@ export default function HomePage() {
         onClearScope={memory.clearScope}
         onSearchMemories={memory.loadMemories}
         onGenerateSummary={() => memory.generateConversationSummary()}
+      />
+
+      <AgentsStudioDrawer
+        open={agentsOpen}
+        onClose={() => setAgentsOpen(false)}
+        agents={agentsPlatform.agents}
+        activeAgentId={agentsPlatform.activeAgentId}
+        skills={agentsPlatform.skills}
+        selectedSkillIds={agentsPlatform.selectedSkillIds}
+        tools={agentsPlatform.tools}
+        workflows={agentsPlatform.workflows}
+        executions={agentsPlatform.executions}
+        pendingApprovals={agentsPlatform.pendingApprovals}
+        loading={agentsPlatform.loading}
+        error={agentsPlatform.error}
+        onSelectAgent={agentsPlatform.setActiveAgentId}
+        onToggleSkill={agentsPlatform.toggleSkillSelection}
+        onCreateAgent={agentsPlatform.createAgent}
+        onUpdateAgent={agentsPlatform.updateAgent}
+        onCloneAgent={agentsPlatform.cloneAgent}
+        onDeleteAgent={agentsPlatform.deleteAgent}
+        onGetAgentDetails={agentsPlatform.getAgentDetails}
+        onRestoreAgentVersion={agentsPlatform.restoreAgentVersion}
+        onCreateSkill={agentsPlatform.createSkill}
+        onImportSkill={agentsPlatform.importSkillPackage}
+        onExecuteAgent={agentsPlatform.executeAgent}
+        onExecuteWorkflow={agentsPlatform.executeWorkflow}
+        onResolveApproval={agentsPlatform.resolveApproval}
+        onCancelExecution={agentsPlatform.cancelExecution}
+      />
+
+      <IntegrationsHubDrawer
+        open={integrationsOpen}
+        onClose={() => setIntegrationsOpen(false)}
+        pluginCatalog={integrationsPlatform.pluginCatalog}
+        installedPlugins={integrationsPlatform.installedPlugins}
+        mcpServers={integrationsPlatform.mcpServers}
+        mcpTools={integrationsPlatform.mcpTools}
+        connectorCatalog={integrationsPlatform.connectorCatalog}
+        connectors={integrationsPlatform.connectors}
+        activity={integrationsPlatform.activity}
+        pendingApprovals={integrationsPlatform.pendingApprovals}
+        knowledgeBases={knowledge.knowledgeBases}
+        selectedResources={integrationsPlatform.selectedExternalResources}
+        selectedMcpToolIds={integrationsPlatform.selectedMcpToolIds}
+        loading={integrationsPlatform.loading}
+        error={integrationsPlatform.error}
+        onRefresh={integrationsPlatform.refreshAll}
+        onInstallPlugin={integrationsPlatform.installPlugin}
+        onCreateCustomPlugin={integrationsPlatform.createCustomPlugin}
+        onTogglePlugin={integrationsPlatform.togglePlugin}
+        onRemovePlugin={integrationsPlatform.removePlugin}
+        onCreateMcpServer={integrationsPlatform.createMcpServer}
+        onMcpAction={integrationsPlatform.mcpAction}
+        onDeleteMcpServer={integrationsPlatform.deleteMcpServer}
+        onCreateConnector={integrationsPlatform.createConnector}
+        onConnectorAction={integrationsPlatform.connectorAction}
+        onInitiateOAuth={integrationsPlatform.initiateOAuth}
+        onBrowseResources={integrationsPlatform.browseConnectorResources}
+        onImportToKb={integrationsPlatform.importConnectorToKb}
+        onToggleResourceInChat={integrationsPlatform.toggleExternalResource}
+        onToggleMcpToolInChat={integrationsPlatform.toggleMcpToolId}
+        onDecideApproval={integrationsPlatform.decideToolApproval}
+      />
+
+      <ArtifactStudioDrawer
+        open={studioOpen}
+        onClose={() => setStudioOpen(false)}
+        artifacts={productivity.artifacts}
+        templates={productivity.templates}
+        activeArtifact={productivity.activeArtifact}
+        activeVersions={productivity.activeVersions}
+        htmlPreviewDoc={productivity.htmlPreviewDoc}
+        loading={productivity.loading}
+        error={productivity.error}
+        onRefresh={productivity.loadArtifacts}
+        onOpenArtifact={productivity.openArtifactDetail}
+        onCreateArtifact={productivity.createArtifact}
+        onGenerateArtifact={productivity.generateArtifact}
+        onUpdateArtifact={productivity.updateArtifact}
+        onDeleteArtifact={productivity.deleteArtifact}
+        onAnalyzeData={productivity.analyzeData}
+        onGenerateChart={productivity.generateChart}
+      />
+
+      <AutomationsDrawer
+        open={automationsOpen}
+        onClose={() => setAutomationsOpen(false)}
+        automations={productivity.automations}
+        recentRuns={productivity.automationRuns}
+        notifPreferences={productivity.notifPreferences}
+        error={productivity.error}
+        onCreateAutomation={productivity.createAutomation}
+        onMutateAutomation={productivity.mutateAutomation}
+        onDeleteAutomation={productivity.deleteAutomation}
+        onUpdateNotifPreferences={productivity.updateNotifPreferences}
       />
     </div>
   );

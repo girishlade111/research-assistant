@@ -5,6 +5,7 @@ type AppEventListener = (event: ApplicationEvent) => void;
 
 class ApplicationEventBus {
   private readonly listeners = new Map<string, Set<AppEventListener>>();
+  private readonly globalListeners = new Set<AppEventListener>();
   private readonly seqByResource = new Map<string, number>();
 
   subscribe(resourceId: string, listener: AppEventListener): () => void {
@@ -19,6 +20,13 @@ class ApplicationEventBus {
       if (!current) return;
       current.delete(listener);
       if (current.size === 0) this.listeners.delete(resourceId);
+    };
+  }
+
+  subscribeAll(listener: AppEventListener): () => void {
+    this.globalListeners.add(listener);
+    return () => {
+      this.globalListeners.delete(listener);
     };
   }
 
@@ -55,6 +63,13 @@ class ApplicationEventBus {
         } catch {
           // isolate broken listener
         }
+      }
+    }
+    for (const fn of this.globalListeners) {
+      try {
+        fn(event);
+      } catch {
+        // isolate broken global listener
       }
     }
     return event;

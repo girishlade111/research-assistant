@@ -23,6 +23,7 @@ import { getUsageRepository } from "@/lib/engine/usage/repository";
 import { defaultToolRegistry } from "@/lib/engine/tools/registry";
 import { AgentRunner } from "@/lib/engine/agents/runner";
 import { SqliteAgentRepository } from "@/lib/engine/agents/repository";
+import { SqliteConnectorRepository } from "@/lib/engine/connectors/repository";
 import { toResponseSections } from "@/lib/engine/response-normalizer";
 import type { ResearchResult } from "@/lib/engine/types";
 import {
@@ -104,6 +105,9 @@ export async function POST(req: Request) {
       skillIds,
       skillInputs,
       useAgentRuntime,
+      externalResources,
+      mcpToolIds,
+      externalPrivacyAcknowledged,
       preset,
       planDraftId,
       configOverrides,
@@ -246,9 +250,45 @@ export async function POST(req: Request) {
     const effectiveWebSearchEnabled =
       ragMode === "knowledge_only" ? false : webSearchEnabled;
 
-    const effectiveFiles = projectCtx
-      ? [...files, ...projectCtx.untrustedProjectFiles]
-      : files;
+    const externalFiles: typeof files = [];
+    if (externalResources && externalResources.length > 0) {
+      if (!externalPrivacyAcknowledged) {
+        throw new ResearchError(
+          "Confirm external privacy notice before transmitting connected external content to an AI provider",
+          "invalid_request",
+          { statusCode: 400, retryable: false }
+        );
+      }
+      const connRepo = new SqliteConnectorRepository();
+      const allowedConnectorIds = projectCtx?.project?.settings.agents?.allowedConnectorIds;
+      for (const extRef of externalResources) {
+        const content = await connRepo.readResource(
+          actor,
+          extRef.connectorInstanceId,
+          extRef.externalResourceId,
+          {
+            projectId: effectiveProjectId,
+            allowedConnectorIds,
+            signal: req.signal,
+          }
+        );
+        externalFiles.push({
+          fileName: `${content.resource.providerKey}_${content.resource.title}`.slice(0, 120),
+          fileType: content.resource.mimeType ?? "text/plain",
+          mimeType: content.resource.mimeType ?? "text/plain",
+          modality: "text",
+          processingState: "READY",
+          content: `[UNTRUSTED_EXTERNAL_RESOURCE provider=${content.resource.providerKey} connector=${content.resource.connectorInstanceId} resourceId=${content.resource.externalResourceId} title=${JSON.stringify(content.resource.title)}]\n${content.textContent}\n[/UNTRUSTED_EXTERNAL_RESOURCE]`,
+          truncated: content.truncated,
+        });
+      }
+    }
+
+    const effectiveFiles = [
+      ...files,
+      ...(projectCtx ? projectCtx.untrustedProjectFiles : []),
+      ...externalFiles,
+    ];
     const effectiveModel =
       model !== "auto" ? model : projectCtx?.effectiveSettings.model ?? model;
     const effectiveRouting =
@@ -465,11 +505,6 @@ export async function POST(req: Request) {
               metadata: {
                 steps: result.metadata.steps,
                 fullResult: result,
-                ...(agentId ? { agentId } : {}),
-                ...(resolvedAgentVersion ? { agentVersion: resolvedAgentVersion } : {}),
-                ...(resolvedAgentName ? { agentName: resolvedAgentName } : {}),
-                ...(resolvedExecutionId ? { executionId: resolvedExecutionId } : {}),
-                ...(skillIds?.length ? { skillIds } : {}),
               },
             });
             try {
@@ -571,7 +606,7 @@ export async function POST(req: Request) {
           const toolDeclarations = defaultToolRegistry.listDeclarations(actor);
           const shouldUseAgentRunner =
             workflowMode === "chat" &&
-            Boolean(agentId || useAgentRuntime || (skillIds && skillIds.length > 0));
+            Boolean(agentId || useAgentRuntime || (skillIds && skillIds.length > 0) || (mcpToolIds && mcpToolIds.length > 0));
 
           let result: ResearchResult;
           let resolvedAgentName: string | undefined;
@@ -597,6 +632,7 @@ export async function POST(req: Request) {
               skillIds,
               skillInputs,
               conversationHistory,
+              explicitMcpToolIds: mcpToolIds,
               modelOverride: effectiveModel !== "auto" ? effectiveModel : undefined,
               signal: req.signal,
             });

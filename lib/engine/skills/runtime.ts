@@ -6,11 +6,11 @@ import { assembleKnowledgeContext, validateKnowledgeCitationsInText } from "../k
 import { SqliteKnowledgeRepository } from "../knowledge/repository";
 import { generateAIResponse } from "../providers";
 import { buildSeedCatalog } from "../models/registry";
-import { routeModelForTask } from "../routing/router";
+import { assertRoutingDecision, routeModelForTask } from "../routing/router";
 import { SqliteProjectRepository } from "../projects/repository";
 import { wrapUntrustedSource } from "../security/prompt-defense";
 import { assertPermission } from "../security/authz";
-import { recordUsageLedgerEntry } from "../usage/repository";
+import { getUsageRepository } from "../usage/repository";
 import type { ApiKeys, ProviderId } from "../types";
 import { SqliteExecutionRepository } from "../agents/executions";
 import { SqliteSkillRepository } from "./repository";
@@ -111,9 +111,9 @@ export async function executeSkillRuntime(params: {
         workspaceId: params.workspaceId,
         conversationId: params.conversationId,
         strategy: "auto",
-        tokenBudget: 2400,
+        maxTokenBudget: 2400,
       });
-      kbContextBlock = assembled.contextBlock;
+      kbContextBlock = assembled.contextText;
       citationsMeta = assembled.citations.map((c) => ({
         label: c.label,
         sourceTitle: c.sourceTitle,
@@ -122,7 +122,15 @@ export async function executeSkillRuntime(params: {
     }
 
     const refText = resources
-      .map((r) => wrapUntrustedSource(r.contentText.slice(0, 2000), `skill-resource:${r.relativePath}`))
+      .map((r) =>
+        wrapUntrustedSource({
+          sourceId: `${skill.id}:${r.relativePath}`,
+          title: `skill-resource:${r.relativePath}`,
+          domain: "local-skill",
+          originKind: "uploaded_document",
+          content: r.contentText.slice(0, 2000),
+        })
+      )
       .join("\n\n");
 
     const systemPrompt = [
@@ -137,7 +145,13 @@ export async function executeSkillRuntime(params: {
       .join("\n");
 
     const userPrompt = [
-      wrapUntrustedSource(substituted.resolvedText, `skill-instructions:${skill.slug}`),
+      wrapUntrustedSource({
+        sourceId: skill.id,
+        title: `skill-instructions:${skill.slug}`,
+        domain: "local-skill",
+        originKind: "uploaded_document",
+        content: substituted.resolvedText,
+      }),
       refText ? `SKILL REFERENCES:\n${refText}` : "",
       kbContextBlock ? `KNOWLEDGE CONTEXT:\n${kbContextBlock}` : "",
     ]
@@ -162,7 +176,7 @@ export async function executeSkillRuntime(params: {
     }
 
     const env = getEngineEnvConfig();
-    const routed = routeModelForTask({
+    const decision = routeModelForTask({
       requestedModel: params.modelOverride,
       strategy: "balanced",
       taskCategory: "document_analysis",
@@ -171,10 +185,11 @@ export async function executeSkillRuntime(params: {
       catalog: buildSeedCatalog(),
       apiKeys: params.apiKeys,
     });
+    const chosenModel = assertRoutingDecision(decision);
 
     const aiRes = await generateAIResponse({
-      model: routed.selected.id,
-      provider: routed.selected.provider as ProviderId,
+      model: chosenModel.id,
+      provider: chosenModel.provider as ProviderId,
       messages: [
         { role: "system", content: systemPrompt },
         { role: "user", content: userPrompt },
@@ -186,19 +201,21 @@ export async function executeSkillRuntime(params: {
       signal: params.signal,
     });
 
-    recordUsageLedgerEntry(params.actor, {
+    getUsageRepository().recordUsage(params.actor, {
       conversationId: params.conversationId,
-      provider: aiRes.provider,
-      model: aiRes.model_used,
-      requestedModel: aiRes.requested_model,
+      providerId: aiRes.provider,
+      requestedModel: aiRes.requested_model ?? chosenModel.id,
+      actualModel: aiRes.model_used,
       taskCategory: "tool_execution",
-      promptTokens: aiRes.usage.prompt_tokens,
-      completionTokens: aiRes.usage.completion_tokens,
+      inputTokens: aiRes.usage.prompt_tokens,
+      outputTokens: aiRes.usage.completion_tokens,
+      reasoningTokens: aiRes.usage.reasoning_tokens ?? null,
+      cachedTokens: aiRes.usage.cached_tokens ?? null,
       totalTokens: aiRes.usage.total_tokens,
       actualCostUsd: aiRes.actualCostUsd ?? null,
       estimatedCostUsd: aiRes.estimatedCostUsd ?? null,
-      durationMs: aiRes.durationMs,
-      status: "completed",
+      durationMs: aiRes.durationMs ?? 0,
+      status: "COMPLETED",
     });
 
     if (skill.citationRequired && citationsMeta.length > 0) {

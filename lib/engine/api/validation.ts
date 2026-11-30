@@ -82,6 +82,19 @@ export const ResearchPostRequestSchema = z.object({
   skillIds: z.array(z.string().trim().min(3).max(80)).max(12).optional(),
   skillInputs: z.record(z.string(), z.unknown()).optional(),
   useAgentRuntime: z.boolean().optional().default(false),
+  externalResources: z
+    .array(
+      z.object({
+        connectorInstanceId: z.string().trim().min(3).max(80),
+        externalResourceId: z.string().trim().min(1).max(300),
+        title: z.string().trim().min(1).max(300).optional(),
+        url: z.string().trim().max(1000).optional(),
+      })
+    )
+    .max(12)
+    .optional(),
+  mcpToolIds: z.array(z.string().trim().min(3).max(160)).max(24).optional(),
+  externalPrivacyAcknowledged: z.boolean().optional().default(false),
   preset: z.enum(RESEARCH_PRESET_IDS).optional(),
   planDraftId: z.string().trim().min(3).max(80).optional(),
   configOverrides: ResearchConfigOverridesSchema.optional(),

@@ -584,6 +584,18 @@ export function useChatSession(options: {
         ragMode?: "knowledge_only" | "hybrid_chat" | "project_knowledge" | "document_compare" | "multi_document_synthesis";
         useMemory?: boolean;
         memoryScopeMode?: "all" | "personal" | "project" | "off";
+        agentId?: string;
+        skillIds?: string[];
+        skillInputs?: Record<string, unknown>;
+        useAgentRuntime?: boolean;
+        externalResources?: Array<{
+          connectorInstanceId: string;
+          externalResourceId: string;
+          title?: string;
+          url?: string;
+        }>;
+        mcpToolIds?: string[];
+        externalPrivacyAcknowledged?: boolean;
         preset?: ResearchPresetId;
         planDraftId?: string;
         configOverrides?: Partial<ResearchRunConfig>;
@@ -704,6 +716,17 @@ export function useChatSession(options: {
               : {}),
             ...(extraOptions?.memoryScopeMode
               ? { memoryScopeMode: extraOptions.memoryScopeMode }
+              : {}),
+            ...(extraOptions?.agentId ? { agentId: extraOptions.agentId } : {}),
+            ...(extraOptions?.skillIds?.length ? { skillIds: extraOptions.skillIds } : {}),
+            ...(extraOptions?.skillInputs ? { skillInputs: extraOptions.skillInputs } : {}),
+            ...(extraOptions?.useAgentRuntime ? { useAgentRuntime: true } : {}),
+            ...(extraOptions?.externalResources?.length
+              ? { externalResources: extraOptions.externalResources }
+              : {}),
+            ...(extraOptions?.mcpToolIds?.length ? { mcpToolIds: extraOptions.mcpToolIds } : {}),
+            ...(extraOptions?.externalPrivacyAcknowledged
+              ? { externalPrivacyAcknowledged: true }
               : {}),
             ...(extraOptions?.preset ? { preset: extraOptions.preset } : {}),
             ...(extraOptions?.planDraftId ? { planDraftId: extraOptions.planDraftId } : {}),

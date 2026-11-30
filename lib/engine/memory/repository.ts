@@ -198,7 +198,6 @@ export class SqliteMemoryRepository implements ProjectMemoryProvider {
       workspaceId?: string;
       projectId?: string;
       agentId?: string;
-      agentId?: string;
       conversationId?: string;
       category: MemoryCategory;
       content: string;

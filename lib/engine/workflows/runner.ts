@@ -176,9 +176,9 @@ export async function executeWorkflowRuntime(params: {
                 workspaceId: params.workspaceId ?? wf.workspaceId,
                 conversationId: params.conversationId,
                 strategy: "auto",
-                tokenBudget: 2400,
+                maxTokenBudget: 2400,
               });
-              nodeOutput = rag.contextBlock || "No matching passages found.";
+              nodeOutput = rag.contextText || "No matching passages found.";
             }
           } else if (node.type === "tool") {
             const toolId = node.toolId ?? "";

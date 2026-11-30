@@ -144,6 +144,16 @@ export interface ConversationMessageRecord {
     agentName?: string;
     executionId?: string;
     skillIds?: string[];
+    externalResources?: Array<{
+      connectorInstanceId: string;
+      externalResourceId: string;
+      title: string;
+      url?: string;
+    }>;
+    mcpToolIds?: string[];
+    artifactId?: string;
+    artifactTitle?: string;
+    artifactType?: string;
   };
   createdAt: string;
   updatedAt: string;
@@ -511,8 +521,43 @@ export type CapabilityId =
   | "tool_approvals"
   | "workflows"
   | "plugins"
+  | "custom_plugins"
+  | "mcp_client"
+  | "mcp_remote"
+  | "mcp_tools"
+  | "mcp_resources"
   | "connectors"
-  | "automations";
+  | "oauth_connectors"
+  | "api_key_connectors"
+  | "connector_google_workspace"
+  | "connector_microsoft_365"
+  | "connector_notion"
+  | "connector_github"
+  | "connector_slack"
+  | "connector_openai_resources"
+  | "external_resource_browser"
+  | "connector_knowledge_sync"
+  | "artifacts"
+  | "documents_studio"
+  | "docx_export"
+  | "pdf_export"
+  | "spreadsheets"
+  | "xlsx_export"
+  | "presentations"
+  | "pptx_export"
+  | "data_analysis"
+  | "charts"
+  | "diagrams"
+  | "code_artifacts"
+  | "html_preview"
+  | "code_execution_sandbox"
+  | "automations"
+  | "scheduled_research"
+  | "scheduled_workflows"
+  | "scheduled_connector_sync"
+  | "event_automations"
+  | "notifications"
+  | "external_notifications";
 
 export interface CapabilityDefinition {
   id: CapabilityId;
@@ -629,6 +674,11 @@ export interface ToolExecutionContext {
   projectId?: string;
   agentId?: string;
   executionId?: string;
+  connectorInstanceId?: string;
+  mcpServerId?: string;
+  pluginId?: string;
+  permittedConnectorIds?: string[];
+  permittedMcpServerIds?: string[];
   signal: AbortSignal;
   permissions: readonly PlatformPermission[];
   apiKeys?: ApiKeys;
@@ -726,6 +776,8 @@ export interface ProjectAgentPolicyContract {
   allowedToolNames?: string[];
   defaultSkillIds?: string[];
   connectorScopes?: string[];
+  allowedConnectorIds?: string[];
+  allowedMcpServerIds?: string[];
   allowDelegation?: boolean;
   maxDelegationDepth?: number;
   requireApprovalForWrites?: boolean;

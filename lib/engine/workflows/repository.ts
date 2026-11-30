@@ -245,7 +245,7 @@ export class SqliteWorkflowRepository {
   requireWorkflow(actor: AuthenticatedActor, workflowId: string): WorkflowRecord {
     const found = this.getWorkflow(actor, workflowId);
     if (!found) {
-      throw new ResearchError(`Workflow not found: ${workflowId}`, "not_found", { statusCode: 404 });
+      throw new ResearchError(`Workflow not found: ${workflowId}`, "invalid_request", { statusCode: 404 });
     }
     return found;
   }

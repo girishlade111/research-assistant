@@ -1280,6 +1280,454 @@ export const SCHEMA_MIGRATIONS: SchemaMigration[] = [
       }
     },
   },
+  {
+    version: 9,
+    name: "phase7_plugins_mcp_connectors",
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS installed_plugins (
+          id TEXT PRIMARY KEY,
+          plugin_id TEXT NOT NULL,
+          owner_scope TEXT NOT NULL,
+          owner_actor_id TEXT NOT NULL,
+          scope TEXT NOT NULL DEFAULT 'PERSONAL',
+          workspace_id TEXT REFERENCES workspaces(id) ON DELETE SET NULL,
+          project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+          category TEXT NOT NULL DEFAULT 'PLUGIN',
+          name TEXT NOT NULL,
+          description TEXT NOT NULL DEFAULT '',
+          version TEXT NOT NULL,
+          is_builtin INTEGER NOT NULL DEFAULT 0,
+          enabled INTEGER NOT NULL DEFAULT 1,
+          favorite INTEGER NOT NULL DEFAULT 0,
+          status TEXT NOT NULL DEFAULT 'CONFIGURED',
+          manifest_json TEXT NOT NULL,
+          config_json TEXT NOT NULL DEFAULT '{}',
+          granted_permissions_json TEXT NOT NULL DEFAULT '[]',
+          has_credential INTEGER NOT NULL DEFAULT 0,
+          credential_hint TEXT,
+          last_error TEXT,
+          last_checked_at TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_installed_plugins_scope_pid
+          ON installed_plugins(owner_scope, scope, COALESCE(project_id, ''), plugin_id);
+        CREATE INDEX IF NOT EXISTS idx_installed_plugins_owner
+          ON installed_plugins(owner_scope, status, updated_at DESC);
+
+        CREATE TABLE IF NOT EXISTS plugin_versions (
+          id TEXT PRIMARY KEY,
+          installed_plugin_id TEXT NOT NULL REFERENCES installed_plugins(id) ON DELETE CASCADE,
+          owner_scope TEXT NOT NULL,
+          version TEXT NOT NULL,
+          manifest_json TEXT NOT NULL,
+          change_note TEXT,
+          created_at TEXT NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_plugin_versions_uniq
+          ON plugin_versions(installed_plugin_id, version);
+
+        CREATE TABLE IF NOT EXISTS mcp_servers (
+          id TEXT PRIMARY KEY,
+          owner_scope TEXT NOT NULL,
+          owner_actor_id TEXT NOT NULL,
+          scope TEXT NOT NULL DEFAULT 'PERSONAL',
+          workspace_id TEXT REFERENCES workspaces(id) ON DELETE SET NULL,
+          project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+          name TEXT NOT NULL,
+          description TEXT NOT NULL DEFAULT '',
+          endpoint_url TEXT NOT NULL,
+          transport TEXT NOT NULL DEFAULT 'streamable_http',
+          auth_type TEXT NOT NULL DEFAULT 'none',
+          auth_header_name TEXT,
+          allowed_headers_json TEXT NOT NULL DEFAULT '[]',
+          enabled INTEGER NOT NULL DEFAULT 1,
+          status TEXT NOT NULL DEFAULT 'CONFIGURED',
+          protocol_version TEXT,
+          server_info_json TEXT,
+          negotiated_capabilities_json TEXT NOT NULL DEFAULT '{"tools":false,"resources":false,"prompts":false,"logging":false}',
+          has_credential INTEGER NOT NULL DEFAULT 0,
+          credential_hint TEXT,
+          last_error TEXT,
+          last_connected_at TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_mcp_servers_owner
+          ON mcp_servers(owner_scope, scope, project_id, updated_at DESC);
+
+        CREATE TABLE IF NOT EXISTS connector_instances (
+          id TEXT PRIMARY KEY,
+          owner_scope TEXT NOT NULL,
+          owner_actor_id TEXT NOT NULL,
+          scope TEXT NOT NULL DEFAULT 'PERSONAL',
+          workspace_id TEXT REFERENCES workspaces(id) ON DELETE SET NULL,
+          project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+          provider_key TEXT NOT NULL,
+          category TEXT NOT NULL DEFAULT 'OAUTH_CONNECTOR',
+          name TEXT NOT NULL,
+          account_label TEXT,
+          external_account_id TEXT,
+          base_url TEXT,
+          allowed_paths_json TEXT NOT NULL DEFAULT '[]',
+          auth_mode TEXT NOT NULL DEFAULT 'oauth2',
+          granted_scopes_json TEXT NOT NULL DEFAULT '[]',
+          enabled INTEGER NOT NULL DEFAULT 1,
+          status TEXT NOT NULL DEFAULT 'NOT_CONFIGURED',
+          has_credential INTEGER NOT NULL DEFAULT 0,
+          credential_hint TEXT,
+          token_expires_at TEXT,
+          last_error TEXT,
+          last_error_code TEXT,
+          last_success_at TEXT,
+          last_synced_at TEXT,
+          sync_cursor TEXT,
+          capabilities_json TEXT NOT NULL DEFAULT '[]',
+          metadata_json TEXT NOT NULL DEFAULT '{}',
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_connectors_owner
+          ON connector_instances(owner_scope, scope, project_id, provider_key, updated_at DESC);
+
+        CREATE TABLE IF NOT EXISTS integration_credentials (
+          id TEXT PRIMARY KEY,
+          owner_scope TEXT NOT NULL,
+          owner_actor_id TEXT NOT NULL,
+          target_kind TEXT NOT NULL,
+          target_id TEXT NOT NULL,
+          credential_type TEXT NOT NULL,
+          encrypted_envelope TEXT NOT NULL,
+          key_version TEXT NOT NULL,
+          key_hint TEXT NOT NULL,
+          expires_at TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_integration_creds_target
+          ON integration_credentials(owner_scope, target_kind, target_id, credential_type);
+
+        CREATE TABLE IF NOT EXISTS oauth_authorization_sessions (
+          id TEXT PRIMARY KEY,
+          owner_scope TEXT NOT NULL,
+          owner_actor_id TEXT NOT NULL,
+          provider_key TEXT NOT NULL,
+          connector_instance_id TEXT NOT NULL,
+          state_hash TEXT NOT NULL,
+          code_verifier_encrypted TEXT NOT NULL,
+          nonce_hash TEXT,
+          redirect_uri TEXT NOT NULL,
+          requested_scopes_json TEXT NOT NULL DEFAULT '[]',
+          status TEXT NOT NULL DEFAULT 'PENDING',
+          expires_at TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          completed_at TEXT
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_oauth_state_hash
+          ON oauth_authorization_sessions(state_hash);
+        CREATE INDEX IF NOT EXISTS idx_oauth_sessions_owner
+          ON oauth_authorization_sessions(owner_scope, status, created_at DESC);
+
+        CREATE TABLE IF NOT EXISTS integration_permission_grants (
+          id TEXT PRIMARY KEY,
+          owner_scope TEXT NOT NULL,
+          integration_id TEXT NOT NULL,
+          scope TEXT NOT NULL DEFAULT 'PERSONAL',
+          workspace_id TEXT REFERENCES workspaces(id) ON DELETE SET NULL,
+          project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+          tool_or_action_id TEXT NOT NULL,
+          granted INTEGER NOT NULL DEFAULT 0,
+          granted_by_actor_id TEXT NOT NULL,
+          schema_fingerprint TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_integration_perm_uniq
+          ON integration_permission_grants(owner_scope, integration_id, tool_or_action_id);
+
+        CREATE TABLE IF NOT EXISTS discovered_integration_tools (
+          id TEXT PRIMARY KEY,
+          owner_scope TEXT NOT NULL,
+          integration_id TEXT NOT NULL,
+          source_kind TEXT NOT NULL DEFAULT 'mcp',
+          server_name TEXT NOT NULL,
+          original_tool_name TEXT NOT NULL,
+          namespaced_tool_id TEXT NOT NULL,
+          description TEXT NOT NULL DEFAULT '',
+          input_schema_json TEXT NOT NULL DEFAULT '{}',
+          output_schema_json TEXT,
+          risk_class TEXT NOT NULL DEFAULT 'EXTERNAL_WRITE',
+          required_permission TEXT NOT NULL DEFAULT 'tools:invoke',
+          authorized INTEGER NOT NULL DEFAULT 0,
+          available INTEGER NOT NULL DEFAULT 0,
+          schema_fingerprint TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_discovered_tools_uniq
+          ON discovered_integration_tools(owner_scope, integration_id, namespaced_tool_id);
+
+        CREATE TABLE IF NOT EXISTS external_resource_refs (
+          id TEXT PRIMARY KEY,
+          owner_scope TEXT NOT NULL,
+          connector_instance_id TEXT NOT NULL REFERENCES connector_instances(id) ON DELETE CASCADE,
+          provider_key TEXT NOT NULL,
+          external_resource_id TEXT NOT NULL,
+          resource_type TEXT NOT NULL,
+          title TEXT NOT NULL,
+          url TEXT,
+          mime_type TEXT,
+          revision TEXT,
+          modified_at TEXT,
+          retrieved_at TEXT NOT NULL,
+          access_scope TEXT NOT NULL DEFAULT 'PERSONAL',
+          parent_id TEXT,
+          size_bytes INTEGER,
+          metadata_json TEXT NOT NULL DEFAULT '{}'
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_external_resource_uniq
+          ON external_resource_refs(owner_scope, connector_instance_id, external_resource_id);
+
+        CREATE TABLE IF NOT EXISTS connector_sync_jobs (
+          id TEXT PRIMARY KEY,
+          owner_scope TEXT NOT NULL,
+          owner_actor_id TEXT NOT NULL,
+          connector_instance_id TEXT NOT NULL REFERENCES connector_instances(id) ON DELETE CASCADE,
+          kb_id TEXT NOT NULL,
+          project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+          mode TEXT NOT NULL DEFAULT 'incremental',
+          status TEXT NOT NULL DEFAULT 'QUEUED',
+          cursor_before TEXT,
+          cursor_after TEXT,
+          items_processed INTEGER NOT NULL DEFAULT 0,
+          items_indexed INTEGER NOT NULL DEFAULT 0,
+          items_unchanged INTEGER NOT NULL DEFAULT 0,
+          items_deleted INTEGER NOT NULL DEFAULT 0,
+          items_errored INTEGER NOT NULL DEFAULT 0,
+          error_message TEXT,
+          started_at TEXT,
+          completed_at TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_connector_sync_jobs_conn
+          ON connector_sync_jobs(owner_scope, connector_instance_id, created_at DESC);
+
+        CREATE TABLE IF NOT EXISTS connector_sync_items (
+          id TEXT PRIMARY KEY,
+          sync_job_id TEXT NOT NULL REFERENCES connector_sync_jobs(id) ON DELETE CASCADE,
+          owner_scope TEXT NOT NULL,
+          connector_instance_id TEXT NOT NULL REFERENCES connector_instances(id) ON DELETE CASCADE,
+          kb_id TEXT NOT NULL,
+          external_resource_id TEXT NOT NULL,
+          knowledge_document_id TEXT,
+          revision TEXT,
+          content_hash TEXT,
+          status TEXT NOT NULL,
+          error_message TEXT,
+          updated_at TEXT NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_connector_sync_items_uniq
+          ON connector_sync_items(owner_scope, connector_instance_id, kb_id, external_resource_id);
+
+        CREATE TABLE IF NOT EXISTS integration_activity (
+          id TEXT PRIMARY KEY,
+          owner_scope TEXT NOT NULL,
+          integration_id TEXT,
+          connector_instance_id TEXT,
+          mcp_server_id TEXT,
+          action_type TEXT NOT NULL,
+          status TEXT NOT NULL,
+          duration_ms INTEGER,
+          summary TEXT NOT NULL,
+          safe_metadata_json TEXT,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_integration_activity_owner
+          ON integration_activity(owner_scope, created_at DESC);
+      `);
+    },
+  },
+  {
+    version: 10,
+    name: "phase8_productivity_and_automation",
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS artifacts (
+          id TEXT PRIMARY KEY,
+          owner_scope TEXT NOT NULL,
+          owner_actor_id TEXT NOT NULL,
+          workspace_id TEXT REFERENCES workspaces(id) ON DELETE SET NULL,
+          project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+          folder_id TEXT REFERENCES project_folders(id) ON DELETE SET NULL,
+          conversation_id TEXT REFERENCES conversations(id) ON DELETE SET NULL,
+          research_id TEXT REFERENCES research_runs(id) ON DELETE SET NULL,
+          agent_execution_id TEXT,
+          workflow_execution_id TEXT,
+          name TEXT NOT NULL,
+          description TEXT NOT NULL DEFAULT '',
+          artifact_type TEXT NOT NULL,
+          content_format TEXT NOT NULL,
+          content_text TEXT,
+          structured_data_json TEXT,
+          storage_key TEXT,
+          current_version INTEGER NOT NULL DEFAULT 1,
+          creation_method TEXT NOT NULL DEFAULT 'blank',
+          generation_model TEXT,
+          generation_provider TEXT,
+          source_refs_json TEXT NOT NULL DEFAULT '[]',
+          verification_status TEXT NOT NULL DEFAULT 'UNVERIFIED',
+          tags_json TEXT NOT NULL DEFAULT '[]',
+          favorite INTEGER NOT NULL DEFAULT 0,
+          pinned INTEGER NOT NULL DEFAULT 0,
+          status TEXT NOT NULL DEFAULT 'ACTIVE',
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_artifacts_owner
+          ON artifacts(owner_scope, status, project_id, artifact_type, updated_at DESC);
+
+        CREATE TABLE IF NOT EXISTS artifact_versions (
+          id TEXT PRIMARY KEY,
+          artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+          owner_scope TEXT NOT NULL,
+          version INTEGER NOT NULL,
+          author_kind TEXT NOT NULL DEFAULT 'user',
+          change_summary TEXT NOT NULL DEFAULT '',
+          content_text TEXT,
+          structured_data_json TEXT,
+          source_refs_json TEXT NOT NULL DEFAULT '[]',
+          verification_status TEXT NOT NULL DEFAULT 'UNVERIFIED',
+          locked_by_job_id TEXT,
+          created_at TEXT NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_artifact_versions_uniq
+          ON artifact_versions(artifact_id, version);
+
+        CREATE TABLE IF NOT EXISTS artifact_templates (
+          id TEXT PRIMARY KEY,
+          owner_scope TEXT NOT NULL,
+          artifact_type TEXT NOT NULL,
+          name TEXT NOT NULL,
+          category TEXT NOT NULL DEFAULT 'general',
+          description TEXT NOT NULL DEFAULT '',
+          structure_outline_json TEXT NOT NULL DEFAULT '[]',
+          system_guidance TEXT NOT NULL DEFAULT '',
+          default_content_json TEXT NOT NULL DEFAULT '{}',
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_artifact_templates_owner
+          ON artifact_templates(owner_scope, artifact_type, updated_at DESC);
+
+        CREATE TABLE IF NOT EXISTS automations (
+          id TEXT PRIMARY KEY,
+          owner_scope TEXT NOT NULL,
+          owner_actor_id TEXT NOT NULL,
+          workspace_id TEXT REFERENCES workspaces(id) ON DELETE SET NULL,
+          project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+          name TEXT NOT NULL,
+          description TEXT NOT NULL DEFAULT '',
+          automation_type TEXT NOT NULL,
+          trigger_json TEXT NOT NULL,
+          action_json TEXT NOT NULL,
+          budget_json TEXT NOT NULL,
+          enabled INTEGER NOT NULL DEFAULT 1,
+          paused INTEGER NOT NULL DEFAULT 0,
+          version INTEGER NOT NULL DEFAULT 1,
+          next_run_at TEXT,
+          last_run_at TEXT,
+          last_run_status TEXT,
+          last_error TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_automations_due
+          ON automations(enabled, paused, next_run_at ASC);
+        CREATE INDEX IF NOT EXISTS idx_automations_owner
+          ON automations(owner_scope, project_id, updated_at DESC);
+
+        CREATE TABLE IF NOT EXISTS automation_runs (
+          id TEXT PRIMARY KEY,
+          automation_id TEXT NOT NULL REFERENCES automations(id) ON DELETE CASCADE,
+          owner_scope TEXT NOT NULL,
+          config_version INTEGER NOT NULL,
+          occurrence_key TEXT NOT NULL,
+          scheduled_for TEXT,
+          trigger_type TEXT NOT NULL,
+          state TEXT NOT NULL,
+          started_at TEXT,
+          completed_at TEXT,
+          generated_artifact_id TEXT,
+          research_run_id TEXT,
+          workflow_execution_id TEXT,
+          connector_sync_job_id TEXT,
+          approval_id TEXT,
+          usage_json TEXT NOT NULL DEFAULT '{}',
+          summary TEXT,
+          error_message TEXT,
+          retry_count INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_automation_runs_occurrence
+          ON automation_runs(automation_id, occurrence_key);
+        CREATE INDEX IF NOT EXISTS idx_automation_runs_owner
+          ON automation_runs(owner_scope, automation_id, created_at DESC);
+
+        CREATE TABLE IF NOT EXISTS automation_leases (
+          automation_id TEXT PRIMARY KEY REFERENCES automations(id) ON DELETE CASCADE,
+          worker_id TEXT NOT NULL,
+          run_id TEXT NOT NULL,
+          lease_expires_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS automation_events (
+          id TEXT PRIMARY KEY,
+          automation_id TEXT NOT NULL REFERENCES automations(id) ON DELETE CASCADE,
+          owner_scope TEXT NOT NULL,
+          source_event_id TEXT NOT NULL,
+          event_type TEXT NOT NULL,
+          resource_id TEXT NOT NULL,
+          processed_at TEXT NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_automation_events_dedup
+          ON automation_events(automation_id, source_event_id);
+
+        CREATE TABLE IF NOT EXISTS notifications (
+          id TEXT PRIMARY KEY,
+          owner_scope TEXT NOT NULL,
+          owner_actor_id TEXT NOT NULL,
+          category TEXT NOT NULL,
+          title TEXT NOT NULL,
+          description TEXT NOT NULL,
+          priority TEXT NOT NULL DEFAULT 'normal',
+          read INTEGER NOT NULL DEFAULT 0,
+          dismissed INTEGER NOT NULL DEFAULT 0,
+          resource_kind TEXT,
+          resource_id TEXT,
+          project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_notifications_owner
+          ON notifications(owner_scope, dismissed, read, created_at DESC);
+
+        CREATE TABLE IF NOT EXISTS notification_preferences (
+          owner_scope TEXT PRIMARY KEY,
+          in_app_enabled INTEGER NOT NULL DEFAULT 1,
+          notify_research_complete INTEGER NOT NULL DEFAULT 1,
+          notify_artifact_generated INTEGER NOT NULL DEFAULT 1,
+          notify_automation_run INTEGER NOT NULL DEFAULT 1,
+          notify_approval_required INTEGER NOT NULL DEFAULT 1,
+          external_delivery_enabled INTEGER NOT NULL DEFAULT 0,
+          default_external_channel TEXT NOT NULL DEFAULT 'none',
+          updated_at TEXT NOT NULL
+        );
+      `);
+    },
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION =
