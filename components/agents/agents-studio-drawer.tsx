@@ -28,6 +28,7 @@ import type { WorkflowRecord } from "@/lib/core/workflows";
 interface AgentsStudioDrawerProps {
   open: boolean;
   onClose: () => void;
+  embedded?: boolean;
   agents: AgentRecord[];
   activeAgentId: string | null;
   skills: SkillRecord[];
@@ -68,6 +69,7 @@ type StudioTab = "agents" | "skills" | "workflows" | "playground";
 export function AgentsStudioDrawer({
   open,
   onClose,
+  embedded = false,
   agents,
   activeAgentId,
   skills,
@@ -247,13 +249,8 @@ export function AgentsStudioDrawer({
     }
   };
 
-  return (
-    <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent
-        className="flex h-[90vh] max-h-[90vh] flex-col overflow-hidden border border-border bg-background p-0 text-foreground shadow-2xl sm:max-w-3xl"
-        showCloseButton={false}
-        aria-label="Agents, Skills, Tools and Workflows Studio"
-      >
+  const body = (
+    <>
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
           <div className="flex items-center gap-2">
             <Bot className="h-4 w-4 text-primary" />
@@ -886,7 +883,23 @@ export function AgentsStudioDrawer({
             </div>
           )}
         </div>
+    </>
+  );
+
+  if (embedded) {
+    return <div className="min-w-0 flex-1 overflow-y-auto p-4 sm:p-5">{body}</div>;
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
+      <DialogContent
+        className="flex h-[90vh] max-h-[90vh] flex-col overflow-hidden border border-border bg-background p-0 text-foreground shadow-2xl sm:max-w-3xl"
+        showCloseButton={false}
+        aria-label="Agents, Skills, Tools and Workflows Studio"
+      >
+        {body}
       </DialogContent>
     </Dialog>
   );
 }
+

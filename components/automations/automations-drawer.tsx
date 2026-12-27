@@ -15,6 +15,7 @@ import { AUTOMATION_TYPES, SCHEDULE_FREQUENCIES } from "@/lib/core/automations";
 interface AutomationsDrawerProps {
   open: boolean;
   onClose: () => void;
+  embedded?: boolean;
   automations: AutomationRecord[];
   recentRuns: AutomationRunRecord[];
   notifPreferences: NotificationPreferencesRecord | null;
@@ -38,6 +39,7 @@ interface AutomationsDrawerProps {
 export function AutomationsDrawer({
   open,
   onClose,
+  embedded = false,
   automations,
   recentRuns,
   notifPreferences,
@@ -95,13 +97,8 @@ export function AutomationsDrawer({
     setTargetTopic("");
   };
 
-  return (
-    <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent
-        className="flex h-[90vh] max-h-[90vh] flex-col overflow-hidden border border-border bg-[#1b1b1b] p-0 text-foreground shadow-2xl sm:max-w-4xl"
-        showCloseButton={false}
-        aria-label="Scheduled Automations & Delivery Policy"
-      >
+  const body = (
+    <>
         <div className="flex items-center justify-between border-b border-border px-4 py-3 sm:px-6">
           <div className="flex items-center gap-2.5">
             <Clock className="h-5 w-5 text-emerald-400" />
@@ -348,7 +345,23 @@ export function AutomationsDrawer({
             </div>
           )}
         </div>
+    </>
+  );
+
+  if (embedded) {
+    return <div className="min-w-0 flex-1 overflow-y-auto p-4 sm:p-5">{body}</div>;
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
+      <DialogContent
+        className="flex h-[90vh] max-h-[90vh] flex-col overflow-hidden border border-border bg-[#1b1b1b] p-0 text-foreground shadow-2xl sm:max-w-4xl"
+        showCloseButton={false}
+        aria-label="Scheduled Automations & Delivery Policy"
+      >
+        {body}
       </DialogContent>
     </Dialog>
   );
 }
+

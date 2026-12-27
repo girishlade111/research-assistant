@@ -34,6 +34,7 @@ import type { SelectedExternalResource } from "@/hooks/use-integrations";
 interface IntegrationsHubDrawerProps {
   open: boolean;
   onClose: () => void;
+  embedded?: boolean;
   pluginCatalog: PluginManifestContract[];
   installedPlugins: InstalledPluginRecord[];
   mcpServers: McpServerRecord[];
@@ -104,6 +105,7 @@ type HubTab = "connectors" | "plugins" | "mcp" | "activity";
 export function IntegrationsHubDrawer({
   open,
   onClose,
+  embedded = false,
   pluginCatalog,
   installedPlugins,
   mcpServers,
@@ -189,13 +191,8 @@ export function IntegrationsHubDrawer({
     }
   };
 
-  return (
-    <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent
-        className="flex h-[90vh] max-h-[90vh] flex-col overflow-hidden border border-border bg-background p-0 text-foreground shadow-2xl sm:max-w-4xl"
-        showCloseButton={false}
-        aria-label="Integrations Center"
-      >
+  const body = (
+    <>
         <div className="flex items-center justify-between border-b border-border px-5 py-4">
           <div>
             <h2 className="text-lg font-semibold">Integrations Center</h2>
@@ -997,7 +994,23 @@ export function IntegrationsHubDrawer({
             </>
           )}
         </div>
+    </>
+  );
+
+  if (embedded) {
+    return <div className="min-w-0 flex-1 overflow-y-auto p-4 sm:p-5">{body}</div>;
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
+      <DialogContent
+        className="flex h-[90vh] max-h-[90vh] flex-col overflow-hidden border border-border bg-background p-0 text-foreground shadow-2xl sm:max-w-4xl"
+        showCloseButton={false}
+        aria-label="Integrations Center"
+      >
+        {body}
       </DialogContent>
     </Dialog>
   );
 }
+

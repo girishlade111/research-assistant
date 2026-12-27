@@ -42,6 +42,7 @@ interface MemoryManagerDialogProps {
   onClearScope: (scope: "personal" | "project") => Promise<boolean>;
   onSearchMemories: (opts?: { scope?: MemoryScope; search?: string }) => Promise<void>;
   onGenerateSummary: () => Promise<ConversationSummaryRecord | null>;
+  embedded?: boolean;
 }
 
 export function MemoryManagerDialog({
@@ -62,6 +63,7 @@ export function MemoryManagerDialog({
   onClearScope,
   onSearchMemories,
   onGenerateSummary,
+  embedded = false,
 }: MemoryManagerDialogProps) {
   const [scopeTab, setScopeTab] = useState<"all" | MemoryScope | "suggested">("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -79,18 +81,31 @@ export function MemoryManagerDialog({
     return m.status !== "deleted";
   });
 
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="border border-border bg-popover sm:max-w-3xl max-h-[88vh] flex flex-col rounded-2xl overflow-hidden">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-base font-semibold text-foreground">
-            <Brain className="h-4 w-4 text-emerald-400" />
-            <span>Persistent AI Memory & Branch Summaries</span>
-          </DialogTitle>
-          <DialogDescription className="text-xs text-muted-foreground">
-            Control what preferences and project decisions persist across sessions. Deleting memories never removes original conversations or documents.
-          </DialogDescription>
-        </DialogHeader>
+  const header = embedded ? (
+    <div className="mb-4">
+      <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
+        <Brain className="h-4 w-4 text-emerald-400" />
+        <span>Persistent AI Memory & Branch Summaries</span>
+      </h2>
+      <p className="text-xs text-muted-foreground">
+        Control what preferences and project decisions persist across sessions. Deleting memories never removes original conversations or documents.
+      </p>
+    </div>
+  ) : (
+    <DialogHeader>
+      <DialogTitle className="flex items-center gap-2 text-base font-semibold text-foreground">
+        <Brain className="h-4 w-4 text-emerald-400" />
+        <span>Persistent AI Memory & Branch Summaries</span>
+      </DialogTitle>
+      <DialogDescription className="text-xs text-muted-foreground">
+        Control what preferences and project decisions persist across sessions. Deleting memories never removes original conversations or documents.
+      </DialogDescription>
+    </DialogHeader>
+  );
+
+  const body = (
+    <>
+      {header}
 
         {error && (
           <div
@@ -398,7 +413,19 @@ export function MemoryManagerDialog({
             </div>
           )}
         </div>
+    </>
+  );
+
+  if (embedded) {
+    return <div className="min-w-0 flex-1 overflow-y-auto p-4 sm:p-5">{body}</div>;
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="border border-border bg-popover sm:max-w-3xl max-h-[88vh] flex flex-col rounded-2xl overflow-hidden">
+        {body}
       </DialogContent>
     </Dialog>
   );
 }
+

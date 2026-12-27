@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useState, useRef, useEffect, useCallback } from "react";
 import { GitBranch } from "lucide-react";
@@ -9,6 +9,12 @@ import { ChatMessageBubble } from "@/components/chat/chat-message-bubble";
 import { ChatComposer } from "@/components/chat/chat-composer";
 import { OperatorAuthDialog } from "@/components/auth/operator-auth-dialog";
 import { SettingsDialog } from "@/components/settings/settings-dialog";
+import {
+  SettingsView,
+  isSettingsSectionId,
+  type SettingsSectionId,
+} from "@/components/settings/settings-view";
+import { NotificationsPanel } from "@/components/settings/notifications-panel";
 import { PromptLibraryDialog } from "@/components/prompts/prompt-library-dialog";
 import { ResearchPresetBar } from "@/components/research/research-preset-bar";
 import { ResearchPlanEditor } from "@/components/research/research-plan-editor";
@@ -122,21 +128,50 @@ export default function HomePage() {
     onAuthRequired: handleAuthRequired,
   });
   const [pendingPlanFiles, setPendingPlanFiles] = useState<ParsedFile[]>([]);
-  const [studioOpen, setStudioOpen] = useState(false);
-  const [automationsOpen, setAutomationsOpen] = useState(false);
-
   const [sidebarOverride, setSidebarOverride] = useState<boolean | null>(null);
   const sidebarOpen = sidebarOverride ?? !isMobile;
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [promptsOpen, setPromptsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<SettingsSectionId | null>(null);
   const [createProjectOpen, setCreateProjectOpen] = useState(false);
   const [wsManagerOpen, setWsManagerOpen] = useState(false);
   const [importProjectOpen, setImportProjectOpen] = useState(false);
   const [projectDashboardOpen, setProjectDashboardOpen] = useState(false);
-  const [knowledgeOpen, setKnowledgeOpen] = useState(false);
-  const [memoryOpen, setMemoryOpen] = useState(false);
-  const [agentsOpen, setAgentsOpen] = useState(false);
-  const [integrationsOpen, setIntegrationsOpen] = useState(false);
+
+  // Settings is a first-class view whose state lives in the URL (?settings=<section>),
+  // so a shared link lands on the exact section. No separate pop-ups are opened.
+  const settingsOpen = settingsSection !== null;
+  const closeSettings = useCallback(() => {
+    const params = new URLSearchParams(window.location.search);
+    params.delete("settings");
+    const query = params.toString();
+    window.history.pushState(null, "", query ? `/?${query}` : "/");
+    setSettingsSection(null);
+  }, []);
+
+  const selectSettingsSection = useCallback((section: SettingsSectionId) => {
+    const params = new URLSearchParams(window.location.search);
+    params.set("settings", section);
+    window.history.pushState(null, "", `/?${params.toString()}`);
+    setSettingsSection(section);
+  }, []);
+
+  useEffect(() => {
+    const readUrl = () => {
+      const raw = new URLSearchParams(window.location.search).get("settings");
+      if (isSettingsSectionId(raw)) {
+        setSettingsSection(raw);
+      } else if (raw !== null) {
+        // Unknown ?settings= value: ignore it and drop it from the URL.
+        const params = new URLSearchParams(window.location.search);
+        params.delete("settings");
+        const query = params.toString();
+        window.history.replaceState(null, "", query ? `/?${query}` : "/");
+        setSettingsSection(null);
+      }
+    };
+    readUrl();
+    window.addEventListener("popstate", readUrl);
+    return () => window.removeEventListener("popstate", readUrl);
+  }, []);
 
   const prevActiveProjectRef = useRef<string | null | undefined>(undefined);
   useEffect(() => {
@@ -305,7 +340,223 @@ export default function HomePage() {
         }
       />
 
-      <main className="relative flex flex-1 flex-col min-w-0 h-full">
+      {settingsOpen && settingsSection ? (
+        <SettingsView
+          section={settingsSection}
+          onSelectSection={selectSettingsSection}
+          onBack={closeSettings}
+          unreadNotificationCount={productivity.unreadCount}
+        >
+          {settingsSection === "general" || settingsSection === "providers" || settingsSection === "generation" || settingsSection === "usage" || settingsSection === "capabilities" ? (
+            <SettingsDialog
+              open={true}
+              onOpenChange={() => {}}
+              embedded
+              initialTab={settingsSection}
+              settings={settings}
+              providerMetadata={providerMetadata}
+              capabilityRegistry={capabilityRegistry}
+              saving={saving}
+              error={settingsError}
+              onSave={saveSettings}
+              providers={platform.providers}
+              descriptors={platform.descriptors}
+              byokEncryptionConfigured={platform.byokEncryptionConfigured}
+              onUpsertProvider={platform.upsertProvider}
+              onDeleteProvider={platform.deleteProvider}
+              onTestProvider={platform.testProviderConnection}
+              onRefreshModels={platform.refreshModels}
+              usageSummary={platform.usageSummary}
+              onLoadUsage={() => void platform.loadUsage(chat.activeConversationId ?? undefined)}
+              activeConversationTitle={chat.activeConversation?.title}
+              conversationSystemInstruction={chat.activeConversation?.systemInstruction}
+              onSaveConversationInstruction={
+                chat.activeConversation
+                  ? async (instruction) => {
+                      await chat.updateConversationSettings(chat.activeConversation!.id, {
+                        systemInstruction: instruction,
+                      });
+                    }
+                  : undefined
+              }
+            />
+          ) : settingsSection === "artifacts" ? (
+            <ArtifactStudioDrawer
+              open={true}
+              onClose={() => {}}
+              embedded
+              artifacts={productivity.artifacts}
+              templates={productivity.templates}
+              activeArtifact={productivity.activeArtifact}
+              activeVersions={productivity.activeVersions}
+              htmlPreviewDoc={productivity.htmlPreviewDoc}
+              loading={productivity.loading}
+              error={productivity.error}
+              onRefresh={productivity.loadArtifacts}
+              onOpenArtifact={productivity.openArtifactDetail}
+              onCreateArtifact={productivity.createArtifact}
+              onGenerateArtifact={productivity.generateArtifact}
+              onUpdateArtifact={productivity.updateArtifact}
+              onDeleteArtifact={productivity.deleteArtifact}
+              onAnalyzeData={productivity.analyzeData}
+              onGenerateChart={productivity.generateChart}
+            />
+          ) : settingsSection === "automations" ? (
+            <AutomationsDrawer
+              open={true}
+              onClose={() => {}}
+              embedded
+              automations={productivity.automations}
+              recentRuns={productivity.automationRuns}
+              notifPreferences={productivity.notifPreferences}
+              error={productivity.error}
+              onCreateAutomation={productivity.createAutomation}
+              onMutateAutomation={productivity.mutateAutomation}
+              onDeleteAutomation={productivity.deleteAutomation}
+              onUpdateNotifPreferences={productivity.updateNotifPreferences}
+            />
+          ) : settingsSection === "notifications" ? (
+            <NotificationsPanel
+              notifications={productivity.notifications}
+              unreadCount={productivity.unreadCount}
+              preferences={productivity.notifPreferences}
+              onAct={(action, id) => void productivity.actNotification(action, id)}
+              onUpdatePreferences={productivity.updateNotifPreferences}
+              onOpenAutomations={() => selectSettingsSection("automations")}
+            />
+          ) : settingsSection === "integrations" ? (
+            <IntegrationsHubDrawer
+              open={true}
+              onClose={() => {}}
+              embedded
+              pluginCatalog={integrationsPlatform.pluginCatalog}
+              installedPlugins={integrationsPlatform.installedPlugins}
+              mcpServers={integrationsPlatform.mcpServers}
+              mcpTools={integrationsPlatform.mcpTools}
+              connectorCatalog={integrationsPlatform.connectorCatalog}
+              connectors={integrationsPlatform.connectors}
+              activity={integrationsPlatform.activity}
+              pendingApprovals={integrationsPlatform.pendingApprovals}
+              knowledgeBases={knowledge.knowledgeBases}
+              selectedResources={integrationsPlatform.selectedExternalResources}
+              selectedMcpToolIds={integrationsPlatform.selectedMcpToolIds}
+              loading={integrationsPlatform.loading}
+              error={integrationsPlatform.error}
+              onRefresh={integrationsPlatform.refreshAll}
+              onInstallPlugin={integrationsPlatform.installPlugin}
+              onCreateCustomPlugin={integrationsPlatform.createCustomPlugin}
+              onTogglePlugin={integrationsPlatform.togglePlugin}
+              onRemovePlugin={integrationsPlatform.removePlugin}
+              onCreateMcpServer={integrationsPlatform.createMcpServer}
+              onMcpAction={integrationsPlatform.mcpAction}
+              onDeleteMcpServer={integrationsPlatform.deleteMcpServer}
+              onCreateConnector={integrationsPlatform.createConnector}
+              onConnectorAction={integrationsPlatform.connectorAction}
+              onInitiateOAuth={integrationsPlatform.initiateOAuth}
+              onBrowseResources={integrationsPlatform.browseConnectorResources}
+              onImportToKb={integrationsPlatform.importConnectorToKb}
+              onToggleResourceInChat={integrationsPlatform.toggleExternalResource}
+              onToggleMcpToolInChat={integrationsPlatform.toggleMcpToolId}
+              onDecideApproval={integrationsPlatform.decideToolApproval}
+            />
+          ) : settingsSection === "agents" ? (
+            <AgentsStudioDrawer
+              open={true}
+              onClose={() => {}}
+              embedded
+              agents={agentsPlatform.agents}
+              activeAgentId={agentsPlatform.activeAgentId}
+              skills={agentsPlatform.skills}
+              selectedSkillIds={agentsPlatform.selectedSkillIds}
+              tools={agentsPlatform.tools}
+              workflows={agentsPlatform.workflows}
+              executions={agentsPlatform.executions}
+              pendingApprovals={agentsPlatform.pendingApprovals}
+              loading={agentsPlatform.loading}
+              error={agentsPlatform.error}
+              onSelectAgent={agentsPlatform.setActiveAgentId}
+              onToggleSkill={agentsPlatform.toggleSkillSelection}
+              onCreateAgent={agentsPlatform.createAgent}
+              onUpdateAgent={agentsPlatform.updateAgent}
+              onCloneAgent={agentsPlatform.cloneAgent}
+              onDeleteAgent={agentsPlatform.deleteAgent}
+              onGetAgentDetails={agentsPlatform.getAgentDetails}
+              onRestoreAgentVersion={agentsPlatform.restoreAgentVersion}
+              onCreateSkill={agentsPlatform.createSkill}
+              onImportSkill={agentsPlatform.importSkillPackage}
+              onExecuteAgent={agentsPlatform.executeAgent}
+              onExecuteWorkflow={agentsPlatform.executeWorkflow}
+              onResolveApproval={agentsPlatform.resolveApproval}
+              onCancelExecution={agentsPlatform.cancelExecution}
+            />
+          ) : settingsSection === "knowledge" ? (
+            <KnowledgeDrawer
+              open={true}
+              onOpenChange={() => {}}
+              embedded
+              knowledgeBases={knowledge.knowledgeBases}
+              embeddingModels={knowledge.embeddingModels}
+              activeKb={knowledge.activeKbDetail}
+              stats={knowledge.stats}
+              documents={knowledge.documents}
+              activity={knowledge.activity}
+              searchHits={knowledge.searchHits}
+              lastTrace={knowledge.lastTrace}
+              contextSelection={knowledge.contextSelection}
+              projectId={proj.activeProjectId}
+              workspaceId={proj.activeWorkspaceId}
+              projectNotes={proj.notes}
+              projectSources={proj.savedSources}
+              busy={knowledge.busy}
+              error={knowledge.error}
+              onSelectKb={(kbId) => void knowledge.loadKbDetail(kbId)}
+              onToggleKbInContext={knowledge.toggleSelectedKb}
+              onCreateKb={knowledge.createKnowledgeBase}
+              onUpdateKb={knowledge.updateKnowledgeBase}
+              onDeleteKb={knowledge.deleteKnowledgeBase}
+              onUploadFile={knowledge.uploadFileToKb}
+              onIngestSource={knowledge.ingestSourceToKb}
+              onMutateDocument={knowledge.mutateDocument}
+              onFetchChunks={knowledge.fetchDocumentChunks}
+              onSearch={knowledge.runSearch}
+              onAnalyze={knowledge.runAnalysis}
+            />
+          ) : settingsSection === "memory" ? (
+            <MemoryManagerDialog
+              open={true}
+              onOpenChange={() => {}}
+              embedded
+              memories={memory.memories}
+              preferences={memory.preferences}
+              summary={memory.summary}
+              activeProjectId={proj.activeProjectId}
+              activeConversationId={chat.activeConversationId}
+              busy={memory.busy}
+              error={memory.error}
+              onUpdatePreferences={memory.updatePreferences}
+              onCreateMemory={memory.createMemory}
+              onUpdateMemory={memory.updateMemory}
+              onDeleteMemory={memory.deleteMemory}
+              onReviewSuggestion={memory.reviewSuggestion}
+              onClearScope={memory.clearScope}
+              onSearchMemories={memory.loadMemories}
+              onGenerateSummary={() => memory.generateConversationSummary()}
+            />
+          ) : (
+            <PromptLibraryDialog
+              open={true}
+              onOpenChange={() => {}}
+              embedded
+              prompts={platform.prompts}
+              onInsertPrompt={(text) => chat.setQuery(text)}
+              onCreatePrompt={platform.createPrompt}
+              onUpdatePrompt={platform.updatePrompt}
+              onDeletePrompt={platform.deletePrompt}
+            />
+          )}
+        </SettingsView>
+      ) : (
+        <main className="relative flex flex-1 flex-col min-w-0 h-full">
         <ChatHeader
           sidebarOpen={sidebarOpen}
           onOpenSidebar={() => setSidebarOverride(true)}
@@ -321,17 +572,7 @@ export default function HomePage() {
           onRefreshModels={() => void platform.refreshModels()}
           refreshingModels={platform.refreshingModels}
           resolvedModelNotice={chat.fallbackNotice}
-          onOpenPrompts={() => setPromptsOpen(true)}
-          onOpenSettings={() => setSettingsOpen(true)}
-          onOpenKnowledge={() => setKnowledgeOpen(true)}
-          onOpenMemory={() => setMemoryOpen(true)}
-          onOpenAgents={() => setAgentsOpen(true)}
-          onOpenIntegrations={() => setIntegrationsOpen(true)}
-          onOpenStudio={() => setStudioOpen(true)}
-          onOpenAutomations={() => setAutomationsOpen(true)}
-          notifications={productivity.notifications}
-          unreadNotificationCount={productivity.unreadCount}
-          onActNotification={(action, id) => void productivity.actNotification(action, id)}
+          onOpenSettings={() => selectSettingsSection("general")}
         />
 
         {chat.branches.length > 1 && !showHero && (
@@ -581,6 +822,7 @@ export default function HomePage() {
           </>
         )}
       </main>
+      )}
 
       <OperatorAuthDialog
         open={authRequired}
@@ -596,319 +838,6 @@ export default function HomePage() {
         }}
       />
 
-      <PromptLibraryDialog
-        open={promptsOpen}
-        onOpenChange={setPromptsOpen}
-        prompts={platform.prompts}
-        onInsertPrompt={(text) => chat.setQuery(text)}
-        onCreatePrompt={platform.createPrompt}
-        onUpdatePrompt={platform.updatePrompt}
-        onDeletePrompt={platform.deletePrompt}
-      />
-
-      <SettingsDialog
-        open={settingsOpen}
-        onOpenChange={setSettingsOpen}
-        settings={settings}
-        providerMetadata={providerMetadata}
-        capabilityRegistry={capabilityRegistry}
-        saving={saving}
-        error={settingsError}
-        onSave={saveSettings}
-        providers={platform.providers}
-        descriptors={platform.descriptors}
-        byokEncryptionConfigured={platform.byokEncryptionConfigured}
-        onUpsertProvider={platform.upsertProvider}
-        onDeleteProvider={platform.deleteProvider}
-        onTestProvider={platform.testProviderConnection}
-        onRefreshModels={platform.refreshModels}
-        usageSummary={platform.usageSummary}
-        onLoadUsage={() => void platform.loadUsage(chat.activeConversationId ?? undefined)}
-        activeConversationTitle={chat.activeConversation?.title}
-        conversationSystemInstruction={chat.activeConversation?.systemInstruction}
-        onSaveConversationInstruction={
-          chat.activeConversation
-            ? async (instruction) => {
-                await chat.updateConversationSettings(chat.activeConversation!.id, {
-                  systemInstruction: instruction,
-                });
-              }
-            : undefined
-        }
-      />
-      <ResearchPlanEditor
-        open={workspace.planModalOpen}
-        onOpenChange={workspace.setPlanModalOpen}
-        assessment={workspace.intakeAssessment}
-        draft={workspace.activePlanDraft}
-        busy={workspace.planBusy}
-        error={workspace.planError}
-        onAnswerClarifications={async (answers, skip) => {
-          const question = workspace.lastIntakeRequest?.question || chat.query;
-          await workspace.startIntakeAndPlan(question, {
-            conversationId: chat.activeConversationId ?? undefined,
-            workspaceId: proj.activeWorkspaceId ?? undefined,
-            projectId: proj.activeProjectId ?? undefined,
-            clarificationAnswers: answers,
-            skippedClarification: skip,
-          });
-        }}
-        onUpdateDraft={workspace.updatePlanDraft}
-        onApproveAndRun={async (planId) => {
-          const approved = await workspace.approvePlanDraft(planId, { startExecution: false });
-          if (!approved) return;
-          workspace.setPlanModalOpen(false);
-          const filesToRun = pendingPlanFiles;
-          setPendingPlanFiles([]);
-          void chat.submitQuery(
-            approved.draft.intake.question,
-            filesToRun,
-            "research",
-            undefined,
-            {
-              preset: approved.draft.plan.config.preset,
-              planDraftId: approved.draft.id,
-              configOverrides: approved.draft.plan.config,
-              ...projectScopeOptions,
-            }
-          );
-        }}
-      />
-
-      <ResearchWorkspaceDrawer
-        open={workspace.workspaceOpen}
-        onOpenChange={workspace.setWorkspaceOpen}
-        snapshot={workspace.workspaceSnapshot}
-        busy={workspace.workspaceBusy}
-        error={workspace.workspaceError}
-        onPauseRun={workspace.pauseRun}
-        onRetryOrResumeRun={workspace.retryOrResumeRun}
-        onSaveAnnotation={workspace.saveAnnotation}
-        onAddManualSource={workspace.addManualSource}
-        onSaveReportVersion={workspace.saveReportVersion}
-        onRunFollowUp={workspace.runFollowUp}
-        getExportUrl={workspace.exportUrl}
-      />
-
-      <ProjectDashboardDrawer
-        open={projectDashboardOpen}
-        onOpenChange={setProjectDashboardOpen}
-        project={proj.activeProject}
-        stats={proj.activeProjectStats}
-        effectiveSettings={proj.effectiveSettings}
-        folders={proj.folders}
-        files={proj.files}
-        notes={proj.notes}
-        savedSources={proj.savedSources}
-        collections={proj.collections}
-        collectionItems={proj.collectionItems}
-        activity={proj.activity}
-        conversations={chat.conversations}
-        selection={proj.selection}
-        busy={proj.busy}
-        error={proj.error}
-        onToggleSelection={proj.toggleSelectionItem}
-        onSelectConversation={(conv) => {
-          void chat.handleSelectConversation(conv);
-          setProjectDashboardOpen(false);
-        }}
-        onStartNewProjectChat={() => {
-          chat.handleWorkflowModeChange("chat");
-          chat.handleNewThread();
-          setProjectDashboardOpen(false);
-        }}
-        onStartNewProjectResearch={() => {
-          chat.handleWorkflowModeChange("research");
-          chat.handleNewThread();
-          setProjectDashboardOpen(false);
-        }}
-        onUpdateProject={proj.updateProject}
-        onDuplicateProject={(projectId) => proj.duplicateProject(projectId)}
-        onDeleteProject={proj.deleteProject}
-        onMutateResource={proj.mutateResource}
-        onLoadCollectionItems={proj.loadCollectionItems}
-        onSearchProject={proj.searchProjectScope}
-        onUploadProjectFile={handleUploadProjectFile}
-      />
-
-      <CreateProjectDialog
-        open={createProjectOpen}
-        onOpenChange={setCreateProjectOpen}
-        templates={proj.templates}
-        workspaces={proj.workspaces}
-        activeWorkspaceId={proj.activeWorkspaceId}
-        busy={proj.busy}
-        error={proj.error}
-        onCreate={proj.createProject}
-      />
-
-      <WorkspaceManagerDialog
-        open={wsManagerOpen}
-        onOpenChange={setWsManagerOpen}
-        workspaces={proj.workspaces}
-        activeWorkspace={proj.activeWorkspace}
-        busy={proj.busy}
-        error={proj.error}
-        onCreateWorkspace={proj.createWorkspace}
-        onUpdateWorkspace={proj.updateWorkspace}
-        onDeleteWorkspace={proj.deleteWorkspace}
-        onSelectWorkspace={(wsId) => void proj.selectWorkspace(wsId)}
-      />
-
-      <ImportProjectDialog
-        open={importProjectOpen}
-        onOpenChange={setImportProjectOpen}
-        busy={proj.busy}
-        error={proj.error}
-        onImport={proj.importProjectBundle}
-      />
-
-      <KnowledgeDrawer
-        open={knowledgeOpen}
-        onOpenChange={setKnowledgeOpen}
-        knowledgeBases={knowledge.knowledgeBases}
-        embeddingModels={knowledge.embeddingModels}
-        activeKb={knowledge.activeKbDetail}
-        stats={knowledge.stats}
-        documents={knowledge.documents}
-        activity={knowledge.activity}
-        searchHits={knowledge.searchHits}
-        lastTrace={knowledge.lastTrace}
-        contextSelection={knowledge.contextSelection}
-        projectId={proj.activeProjectId}
-        workspaceId={proj.activeWorkspaceId}
-        projectNotes={proj.notes}
-        projectSources={proj.savedSources}
-        busy={knowledge.busy}
-        error={knowledge.error}
-        onSelectKb={(kbId) => void knowledge.loadKbDetail(kbId)}
-        onToggleKbInContext={knowledge.toggleSelectedKb}
-        onCreateKb={knowledge.createKnowledgeBase}
-        onUpdateKb={knowledge.updateKnowledgeBase}
-        onDeleteKb={knowledge.deleteKnowledgeBase}
-        onUploadFile={knowledge.uploadFileToKb}
-        onIngestSource={knowledge.ingestSourceToKb}
-        onMutateDocument={knowledge.mutateDocument}
-        onFetchChunks={knowledge.fetchDocumentChunks}
-        onSearch={knowledge.runSearch}
-        onAnalyze={knowledge.runAnalysis}
-      />
-
-      <MemoryManagerDialog
-        open={memoryOpen}
-        onOpenChange={setMemoryOpen}
-        memories={memory.memories}
-        preferences={memory.preferences}
-        summary={memory.summary}
-        activeProjectId={proj.activeProjectId}
-        activeConversationId={chat.activeConversationId}
-        busy={memory.busy}
-        error={memory.error}
-        onUpdatePreferences={memory.updatePreferences}
-        onCreateMemory={memory.createMemory}
-        onUpdateMemory={memory.updateMemory}
-        onDeleteMemory={memory.deleteMemory}
-        onReviewSuggestion={memory.reviewSuggestion}
-        onClearScope={memory.clearScope}
-        onSearchMemories={memory.loadMemories}
-        onGenerateSummary={() => memory.generateConversationSummary()}
-      />
-
-      <AgentsStudioDrawer
-        open={agentsOpen}
-        onClose={() => setAgentsOpen(false)}
-        agents={agentsPlatform.agents}
-        activeAgentId={agentsPlatform.activeAgentId}
-        skills={agentsPlatform.skills}
-        selectedSkillIds={agentsPlatform.selectedSkillIds}
-        tools={agentsPlatform.tools}
-        workflows={agentsPlatform.workflows}
-        executions={agentsPlatform.executions}
-        pendingApprovals={agentsPlatform.pendingApprovals}
-        loading={agentsPlatform.loading}
-        error={agentsPlatform.error}
-        onSelectAgent={agentsPlatform.setActiveAgentId}
-        onToggleSkill={agentsPlatform.toggleSkillSelection}
-        onCreateAgent={agentsPlatform.createAgent}
-        onUpdateAgent={agentsPlatform.updateAgent}
-        onCloneAgent={agentsPlatform.cloneAgent}
-        onDeleteAgent={agentsPlatform.deleteAgent}
-        onGetAgentDetails={agentsPlatform.getAgentDetails}
-        onRestoreAgentVersion={agentsPlatform.restoreAgentVersion}
-        onCreateSkill={agentsPlatform.createSkill}
-        onImportSkill={agentsPlatform.importSkillPackage}
-        onExecuteAgent={agentsPlatform.executeAgent}
-        onExecuteWorkflow={agentsPlatform.executeWorkflow}
-        onResolveApproval={agentsPlatform.resolveApproval}
-        onCancelExecution={agentsPlatform.cancelExecution}
-      />
-
-      <IntegrationsHubDrawer
-        open={integrationsOpen}
-        onClose={() => setIntegrationsOpen(false)}
-        pluginCatalog={integrationsPlatform.pluginCatalog}
-        installedPlugins={integrationsPlatform.installedPlugins}
-        mcpServers={integrationsPlatform.mcpServers}
-        mcpTools={integrationsPlatform.mcpTools}
-        connectorCatalog={integrationsPlatform.connectorCatalog}
-        connectors={integrationsPlatform.connectors}
-        activity={integrationsPlatform.activity}
-        pendingApprovals={integrationsPlatform.pendingApprovals}
-        knowledgeBases={knowledge.knowledgeBases}
-        selectedResources={integrationsPlatform.selectedExternalResources}
-        selectedMcpToolIds={integrationsPlatform.selectedMcpToolIds}
-        loading={integrationsPlatform.loading}
-        error={integrationsPlatform.error}
-        onRefresh={integrationsPlatform.refreshAll}
-        onInstallPlugin={integrationsPlatform.installPlugin}
-        onCreateCustomPlugin={integrationsPlatform.createCustomPlugin}
-        onTogglePlugin={integrationsPlatform.togglePlugin}
-        onRemovePlugin={integrationsPlatform.removePlugin}
-        onCreateMcpServer={integrationsPlatform.createMcpServer}
-        onMcpAction={integrationsPlatform.mcpAction}
-        onDeleteMcpServer={integrationsPlatform.deleteMcpServer}
-        onCreateConnector={integrationsPlatform.createConnector}
-        onConnectorAction={integrationsPlatform.connectorAction}
-        onInitiateOAuth={integrationsPlatform.initiateOAuth}
-        onBrowseResources={integrationsPlatform.browseConnectorResources}
-        onImportToKb={integrationsPlatform.importConnectorToKb}
-        onToggleResourceInChat={integrationsPlatform.toggleExternalResource}
-        onToggleMcpToolInChat={integrationsPlatform.toggleMcpToolId}
-        onDecideApproval={integrationsPlatform.decideToolApproval}
-      />
-
-      <ArtifactStudioDrawer
-        open={studioOpen}
-        onClose={() => setStudioOpen(false)}
-        artifacts={productivity.artifacts}
-        templates={productivity.templates}
-        activeArtifact={productivity.activeArtifact}
-        activeVersions={productivity.activeVersions}
-        htmlPreviewDoc={productivity.htmlPreviewDoc}
-        loading={productivity.loading}
-        error={productivity.error}
-        onRefresh={productivity.loadArtifacts}
-        onOpenArtifact={productivity.openArtifactDetail}
-        onCreateArtifact={productivity.createArtifact}
-        onGenerateArtifact={productivity.generateArtifact}
-        onUpdateArtifact={productivity.updateArtifact}
-        onDeleteArtifact={productivity.deleteArtifact}
-        onAnalyzeData={productivity.analyzeData}
-        onGenerateChart={productivity.generateChart}
-      />
-
-      <AutomationsDrawer
-        open={automationsOpen}
-        onClose={() => setAutomationsOpen(false)}
-        automations={productivity.automations}
-        recentRuns={productivity.automationRuns}
-        notifPreferences={productivity.notifPreferences}
-        error={productivity.error}
-        onCreateAutomation={productivity.createAutomation}
-        onMutateAutomation={productivity.mutateAutomation}
-        onDeleteAutomation={productivity.deleteAutomation}
-        onUpdateNotifPreferences={productivity.updateNotifPreferences}
-      />
     </div>
   );
 }

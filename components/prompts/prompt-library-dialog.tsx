@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useMemo, useState } from "react";
 import { Plus, Search, Star, Trash2 } from "lucide-react";
@@ -32,6 +32,7 @@ interface PromptLibraryDialogProps {
     patch: Partial<Pick<PromptTemplateRecord, "isFavorite" | "title" | "templateText">>
   ) => Promise<boolean>;
   onDeletePrompt: (id: string) => Promise<boolean>;
+  embedded?: boolean;
 }
 
 export function PromptLibraryDialog({
@@ -42,6 +43,7 @@ export function PromptLibraryDialog({
   onCreatePrompt,
   onUpdatePrompt,
   onDeletePrompt,
+  embedded = false,
 }: PromptLibraryDialogProps) {
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState<string>("ALL");
@@ -73,7 +75,7 @@ export function PromptLibraryDialog({
       return;
     }
     onInsertPrompt(p.templateText);
-    onOpenChange(false);
+    if (!embedded) onOpenChange(false);
   };
 
   const handleApplyVariables = (e: React.FormEvent) => {
@@ -82,7 +84,7 @@ export function PromptLibraryDialog({
     const filled = substitutePromptVariables(selectedPrompt.templateText, varValues);
     onInsertPrompt(filled);
     setSelectedPrompt(null);
-    onOpenChange(false);
+    if (!embedded) onOpenChange(false);
   };
 
   const handleCreate = async (e: React.FormEvent) => {
@@ -100,18 +102,21 @@ export function PromptLibraryDialog({
     }
   };
 
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="border border-border bg-popover sm:max-w-2xl rounded-2xl max-h-[82vh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle className="text-base font-semibold text-foreground">
-            Prompt Library
-          </DialogTitle>
-          <DialogDescription className="text-xs text-muted-foreground">
-            Search reusable prompt templates, customize variables, or save your own templates.
-          </DialogDescription>
-        </DialogHeader>
+  const header = embedded ? (
+    <div className="mb-4">
+      <h2 className="text-base font-semibold text-foreground">Prompt Library</h2>
+      <p className="text-xs text-muted-foreground">Search reusable prompt templates, customize variables, or save your own templates.</p>
+    </div>
+  ) : (
+    <DialogHeader>
+      <DialogTitle className="text-base font-semibold text-foreground">Prompt Library</DialogTitle>
+      <DialogDescription className="text-xs text-muted-foreground">Search reusable prompt templates, customize variables, or save your own templates.</DialogDescription>
+    </DialogHeader>
+  );
 
+  const body = (
+    <>
+      {header}
         {selectedPrompt ? (
           <form onSubmit={handleApplyVariables} className="space-y-3 text-xs">
             <p className="font-medium text-foreground">{selectedPrompt.title}</p>
@@ -298,7 +303,19 @@ export function PromptLibraryDialog({
             </div>
           </div>
         )}
+    </>
+  );
+
+  if (embedded) {
+    return <div className="min-w-0 flex-1 overflow-y-auto p-4 sm:p-5">{body}</div>;
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="border border-border bg-popover sm:max-w-2xl rounded-2xl max-h-[82vh] overflow-y-auto">
+        {body}
       </DialogContent>
     </Dialog>
   );
 }
+

@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useState } from "react";
 import {
@@ -98,6 +98,7 @@ interface KnowledgeDrawerProps {
     kbIds?: string[],
     strategy?: RetrievalStrategy
   ) => Promise<{ hits: KnowledgeSearchHit[]; trace: KnowledgeRetrievalTrace } | null>;
+  embedded?: boolean;
   onAnalyze: (params: {
     operation: KnowledgeAnalysisOperation;
     kbIds: string[];
@@ -144,6 +145,7 @@ export function KnowledgeDrawer({
   onFetchChunks,
   onSearch,
   onAnalyze,
+  embedded = false,
 }: KnowledgeDrawerProps) {
   const [tab, setTab] = useState<DrawerTab>("overview");
   const [scopeFilter, setScopeFilter] = useState<"all" | KnowledgeScope>("all");
@@ -191,19 +193,31 @@ export function KnowledgeDrawer({
     }
   };
 
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="border border-border bg-popover sm:max-w-4xl max-h-[88vh] flex flex-col rounded-2xl overflow-hidden">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-base font-semibold text-foreground">
-            <Database className="h-4 w-4 text-indigo-400" />
-            <span>Knowledge Bases & RAG Library</span>
-          </DialogTitle>
-          <DialogDescription className="text-xs text-muted-foreground">
-            Manage personal, workspace, and project knowledge bases, chunked documents, hybrid search, and citations.
-          </DialogDescription>
-        </DialogHeader>
+  const header = embedded ? (
+    <div className="mb-4">
+      <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
+        <Database className="h-4 w-4 text-indigo-400" />
+        <span>Knowledge Bases & RAG Library</span>
+      </h2>
+      <p className="text-xs text-muted-foreground">
+        Manage personal, workspace, and project knowledge bases, chunked documents, hybrid search, and citations.
+      </p>
+    </div>
+  ) : (
+    <DialogHeader>
+      <DialogTitle className="flex items-center gap-2 text-base font-semibold text-foreground">
+        <Database className="h-4 w-4 text-indigo-400" />
+        <span>Knowledge Bases & RAG Library</span>
+      </DialogTitle>
+      <DialogDescription className="text-xs text-muted-foreground">
+        Manage personal, workspace, and project knowledge bases, chunked documents, hybrid search, and citations.
+      </DialogDescription>
+    </DialogHeader>
+  );
 
+  const body = (
+    <>
+      {header}
         {error && (
           <div
             role="alert"
@@ -886,7 +900,19 @@ export function KnowledgeDrawer({
             </div>
           )}
         </div>
+    </>
+  );
+
+  if (embedded) {
+    return <div className="min-w-0 flex-1 overflow-y-auto p-4 sm:p-5">{body}</div>;
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="border border-border bg-popover sm:max-w-4xl max-h-[88vh] flex flex-col rounded-2xl overflow-hidden">
+        {body}
       </DialogContent>
     </Dialog>
   );
 }
+

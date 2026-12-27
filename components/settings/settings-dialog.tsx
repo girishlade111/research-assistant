@@ -53,6 +53,8 @@ interface SettingsDialogProps {
   activeConversationTitle?: string;
   conversationSystemInstruction?: string;
   onSaveConversationInstruction?: (instruction: string) => Promise<void>;
+  initialTab?: SettingsTab;
+  embedded?: boolean;
 }
 
 function SettingsDialogForm({
@@ -74,9 +76,10 @@ function SettingsDialogForm({
   activeConversationTitle,
   conversationSystemInstruction,
   onSaveConversationInstruction,
+  initialTab,
   onClose,
-}: Omit<SettingsDialogProps, "open" | "onOpenChange"> & { onClose: () => void }) {
-  const [tab, setTab] = useState<SettingsTab>("general");
+}: Omit<SettingsDialogProps, "open" | "onOpenChange" | "embedded"> & { onClose: () => void }) {
+  const [tab, setTab] = useState<SettingsTab>(initialTab ?? "general");
   const [defaultModel, setDefaultModel] = useState(settings.defaultModel);
   const [defaultWorkflowMode, setDefaultWorkflowMode] = useState<WorkflowMode>(
     settings.defaultWorkflowMode
@@ -579,6 +582,17 @@ function SettingsDialogForm({
 
 export function SettingsDialog(props: SettingsDialogProps) {
   const { open, onOpenChange } = props;
+  if (props.embedded) {
+    return (
+      <div className="min-w-0 flex-1 overflow-y-auto p-4 sm:p-5">
+        <SettingsDialogForm
+          key={JSON.stringify(props.settings)}
+          {...props}
+          onClose={() => onOpenChange(false)}
+        />
+      </div>
+    );
+  }
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="border border-border bg-popover sm:max-w-xl rounded-2xl max-h-[85vh] overflow-y-auto">

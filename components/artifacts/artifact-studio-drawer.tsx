@@ -33,6 +33,7 @@ import { ARTIFACT_TYPES, CHART_TYPES } from "@/lib/core/artifacts";
 interface ArtifactStudioDrawerProps {
   open: boolean;
   onClose: () => void;
+  embedded?: boolean;
   artifacts: ArtifactRecord[];
   templates: ArtifactTemplateRecord[];
   activeArtifact: ArtifactRecord | null;
@@ -96,6 +97,7 @@ const STUDIO_TABS = ["library", "editor", "data", "templates"] as const;
 export function ArtifactStudioDrawer({
   open,
   onClose,
+  embedded = false,
   artifacts,
   templates,
   activeArtifact,
@@ -422,13 +424,8 @@ export function ArtifactStudioDrawer({
     );
   };
 
-  return (
-    <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent
-        className="flex h-[90vh] max-h-[90vh] flex-col overflow-hidden border border-border bg-[#1b1b1b] p-0 text-foreground shadow-2xl sm:max-w-5xl"
-        showCloseButton={false}
-        aria-label="Productivity & Artifact Studio"
-      >
+  const body = (
+    <>
         <div className="flex items-center justify-between border-b border-border px-4 py-3 sm:px-6">
           <div className="flex items-center gap-2.5">
             <FileSpreadsheet className="h-5 w-5 text-sky-400" />
@@ -1232,7 +1229,23 @@ export function ArtifactStudioDrawer({
             </div>
           )}
         </div>
+    </>
+  );
+
+  if (embedded) {
+    return <div className="min-w-0 flex-1 overflow-y-auto p-4 sm:p-5">{body}</div>;
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
+      <DialogContent
+        className="flex h-[90vh] max-h-[90vh] flex-col overflow-hidden border border-border bg-[#1b1b1b] p-0 text-foreground shadow-2xl sm:max-w-5xl"
+        showCloseButton={false}
+        aria-label="Productivity & Artifact Studio"
+      >
+        {body}
       </DialogContent>
     </Dialog>
   );
 }
+
