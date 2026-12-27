@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import { GitBranch } from "lucide-react";
 import { Sidebar } from "@/components/layout/sidebar";
 import { SearchInput } from "@/components/search/search-input";
@@ -77,43 +77,49 @@ export default function HomePage() {
     refreshSettingsAndCapabilities,
   } = useAppSettings();
 
+  // Stable identity: passing an inline () => setAuthRequired(true) to every
+  // hook below created a new function on each render, which retriggered
+  // loadMemories / refreshAll / refreshConversations effects in an infinite
+  // "Maximum update depth exceeded" loop.
+  const handleAuthRequired = useCallback(() => setAuthRequired(true), []);
+
   const platform = useAiPlatform({ settings, saveSettings });
   const chat = useChatSession({
     settings,
-    onAuthRequired: () => setAuthRequired(true),
+    onAuthRequired: handleAuthRequired,
   });
   const workspace = useResearchWorkspace({
     settings,
-    onAuthRequired: () => setAuthRequired(true),
+    onAuthRequired: handleAuthRequired,
   });
   const proj = useProjects({
-    onAuthRequired: () => setAuthRequired(true),
+    onAuthRequired: handleAuthRequired,
   });
   const knowledge = useKnowledgeBases({
     projectId: proj.activeProjectId,
     workspaceId: proj.activeWorkspaceId,
-    onAuthRequired: () => setAuthRequired(true),
+    onAuthRequired: handleAuthRequired,
   });
   const memory = useMemory({
     projectId: proj.activeProjectId,
     workspaceId: proj.activeWorkspaceId,
     conversationId: chat.activeConversationId,
-    onAuthRequired: () => setAuthRequired(true),
+    onAuthRequired: handleAuthRequired,
   });
   const agentsPlatform = useAgentsPlatform({
     projectId: proj.activeProjectId,
     workspaceId: proj.activeWorkspaceId,
-    onAuthRequired: () => setAuthRequired(true),
+    onAuthRequired: handleAuthRequired,
   });
   const integrationsPlatform = useIntegrationsPlatform({
     projectId: proj.activeProjectId,
     workspaceId: proj.activeWorkspaceId,
-    onAuthRequired: () => setAuthRequired(true),
+    onAuthRequired: handleAuthRequired,
   });
   const productivity = useProductivity({
     projectId: proj.activeProjectId,
     workspaceId: proj.activeWorkspaceId,
-    onAuthRequired: () => setAuthRequired(true),
+    onAuthRequired: handleAuthRequired,
   });
   const [pendingPlanFiles, setPendingPlanFiles] = useState<ParsedFile[]>([]);
   const [studioOpen, setStudioOpen] = useState(false);

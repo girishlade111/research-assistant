@@ -3,6 +3,7 @@ import type { ArtifactType } from "@/lib/core/artifacts";
 import { ArtifactCreateSchema } from "@/lib/core/validation";
 import { errorJsonResponse } from "@/lib/engine/api/validation";
 import { SqliteArtifactRepository } from "@/lib/engine/artifacts/repository";
+import { listAllBuiltinArtifactTemplates } from "@/lib/engine/artifacts/templates";
 import { evaluateWorkbookFormulas } from "@/lib/engine/artifacts/spreadsheet";
 import type { SpreadsheetWorkbookModel } from "@/lib/core/artifacts";
 import { ResearchError } from "@/lib/engine/errors";
@@ -75,9 +76,28 @@ export async function POST(req: Request) {
     let verificationStatus = undefined;
 
     if (d.templateId && !structuredData && !d.contentText) {
-      const tpl = repo.listTemplates(actor, d.artifactType).find((t) => t.id === d.templateId);
+      // Built-in templates are not DB rows, so look them up directly;
+      // listTemplates only returns custom DB templates (and would crash
+      // if a builtin id was requested through it).
+      const tpl =
+        repo.listTemplates(actor, d.artifactType).find((t) => t.id === d.templateId) ??
+        listAllBuiltinArtifactTemplates().find(
+          (t) => t.id === d.templateId && t.artifactType === d.artifactType
+        );
       if (tpl) {
-        structuredData = tpl.defaultContent;
+        if (typeof tpl.defaultContent === "object" && tpl.defaultContent !== null) {
+          // DOCUMENT templates store their skeleton as { markdown }.
+          // Seed contentText from it so the editor / DOCX / PDF / markdown
+          // exporters have real content instead of an empty document.
+          const dc = tpl.defaultContent as Record<string, unknown>;
+          if (typeof dc.markdown === "string") {
+            d.contentText = dc.markdown;
+          }
+        }
+        // PRESENTATION / SPREADSHEET templates keep a typed model.
+        if (d.artifactType === "PRESENTATION" || d.artifactType === "SPREADSHEET") {
+          structuredData = tpl.defaultContent;
+        }
       }
     }
 

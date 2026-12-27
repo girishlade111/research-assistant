@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   BarChart3,
   Check,
@@ -17,8 +17,8 @@ import {
   Sparkles,
   Star,
   Trash2,
-  X,
 } from "lucide-react";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
 import type {
   ArtifactRecord,
   ArtifactTemplateRecord,
@@ -74,6 +74,14 @@ interface ArtifactStudioDrawerProps {
     artifactId?: string;
     csvText?: string;
     operation?: "profile" | "transform" | "pivot" | "correlate" | "quality";
+    groupByColumn?: string;
+    valueColumn?: string;
+    compareColumn?: string;
+    aggregation?: "sum" | "avg" | "count" | "min" | "max";
+    filterColumn?: string;
+    filterOp?: "eq" | "neq" | "contains" | "gt" | "lt";
+    filterValue?: string;
+    deduplicate?: boolean;
     persistAsArtifact?: boolean;
     artifactName?: string;
   }) => Promise<Record<string, unknown> | null>;
@@ -121,16 +129,61 @@ export function ArtifactStudioDrawer({
 
   // Data analysis & chart studio state
   const [csvInput, setCsvInput] = useState(
-    "Quarter,Revenue,Cost\nQ1,120,75\nQ2,148,82\nQ3,175,90\nQ4,210,98"
+    "Quarter,Region,Revenue,Cost\nQ1,North,120,75\nQ2,North,148,82\nQ3,North,175,90\nQ4,North,210,98\nQ1,South,90,55\nQ2,South,110,62\nQ3,South,130,70\nQ4,South,160,80"
   );
   const [analysisOutput, setAnalysisOutput] = useState<Record<string, unknown> | null>(null);
+  const [analysisBusy, setAnalysisBusy] = useState(false);
+  const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const [analysisOp, setAnalysisOp] = useState<
+    "profile" | "transform" | "pivot" | "correlate" | "quality"
+  >("profile");
+  const [groupByColumn, setGroupByColumn] = useState("Region");
+  const [valueColumn, setValueColumn] = useState("Revenue");
+  const [compareColumn, setCompareColumn] = useState("Cost");
+  const [aggregation, setAggregation] = useState<"sum" | "avg" | "count" | "min" | "max">("sum");
+  const [filterColumn, setFilterColumn] = useState("Region");
+  const [filterOp, setFilterOp] = useState<"eq" | "neq" | "contains" | "gt" | "lt">("eq");
+  const [filterValue, setFilterValue] = useState("North");
+  const [deduplicate, setDeduplicate] = useState(false);
   const [chartType, setChartType] = useState<ChartSpecModel["chartType"]>("bar");
   const [chartTitle, setChartTitle] = useState("Quarterly Revenue Performance");
   const [chartLabels, setChartLabels] = useState("Q1, Q2, Q3, Q4");
   const [chartValues, setChartValues] = useState("120, 148, 175, 210");
   const [chartSvg, setChartSvg] = useState<string | null>(null);
+  const [chartBusy, setChartBusy] = useState(false);
+  const [chartError, setChartError] = useState<string | null>(null);
 
-  if (!open) return null;
+  // Editable spreadsheet / deck buffers. Seeded from the active artifact
+  // when it changes; local edits are saved as a new version.
+  const [spreadsheetDraft, setSpreadsheetDraft] = useState<SpreadsheetWorkbookModel | null>(null);
+  const [deckDraft, setDeckDraft] = useState<PresentationContentModel | null>(null);
+  const [spreadsheetDirty, setSpreadsheetDirty] = useState(false);
+  const [deckDirty, setDeckDirty] = useState(false);
+  const [sheetSaving, setSheetSaving] = useState(false);
+  const [deckSaving, setDeckSaving] = useState(false);
+
+  // Refresh the spreadsheet / deck draft whenever a different artifact is opened.
+  // Must run unconditionally: it was previously below `if (!open) return null`,
+  // so closing the drawer skipped a hook and crashed with
+  // "Rendered fewer hooks than expected".
+  useEffect(() => {
+    if (activeArtifact?.artifactType === "SPREADSHEET" && activeArtifact.structuredData) {
+      setSpreadsheetDraft(
+        JSON.parse(JSON.stringify(activeArtifact.structuredData)) as SpreadsheetWorkbookModel
+      );
+      setSpreadsheetDirty(false);
+    } else {
+      setSpreadsheetDraft(null);
+    }
+    if (activeArtifact?.artifactType === "PRESENTATION" && activeArtifact.structuredData) {
+      setDeckDraft(
+        JSON.parse(JSON.stringify(activeArtifact.structuredData)) as PresentationContentModel
+      );
+      setDeckDirty(false);
+    } else {
+      setDeckDraft(null);
+    }
+  }, [activeArtifact?.id]);
 
   const editorContent = draftText ?? activeArtifact?.contentText ?? "";
 
@@ -140,88 +193,242 @@ export function ArtifactStudioDrawer({
     if (loaded) setTab("editor");
   };
 
-  const renderSpreadsheetGrid = (wb: SpreadsheetWorkbookModel) => {
+  const editableSpreadsheetGrid = (wb: SpreadsheetWorkbookModel) => {
     const sheet = wb.sheets.find((s) => s.id === wb.activeSheetId) ?? wb.sheets[0];
     if (!sheet) return <p className="text-xs text-muted-foreground">Empty workbook.</p>;
+
+    const editCell = (rowIdx: number, colKey: string, rawValue: string) => {
+      setSpreadsheetDraft((prev) => {
+        if (!prev) return prev;
+        const next = JSON.parse(JSON.stringify(prev)) as SpreadsheetWorkbookModel;
+        const target = next.sheets.find((s) => s.id === next.activeSheetId) ?? next.sheets[0];
+        if (!target) return prev;
+        const existing = target.rows[rowIdx]?.[colKey];
+        const isFormula = rawValue.startsWith("=");
+        target.rows[rowIdx] = {
+          ...target.rows[rowIdx],
+          [colKey]: {
+            raw: isFormula ? rawValue : /^-?\d+(\.\d+)?$/.test(rawValue) ? Number(rawValue) : rawValue,
+            formula: isFormula ? rawValue : undefined,
+            valueType: isFormula ? "formula" : /^-?\d+(\.\d+)?$/.test(rawValue) ? "number" : "string",
+          } as typeof existing,
+        };
+        return next;
+      });
+      setSpreadsheetDirty(true);
+    };
+
+    const addRow = () => {
+      setSpreadsheetDraft((prev) => {
+        if (!prev) return prev;
+        const next = JSON.parse(JSON.stringify(prev)) as SpreadsheetWorkbookModel;
+        const target = next.sheets.find((s) => s.id === next.activeSheetId) ?? next.sheets[0];
+        if (!target) return prev;
+        const emptyRow: Record<string, SpreadsheetWorkbookModel["sheets"][number]["rows"][number][string]> = {};
+        for (const c of target.columns) {
+          emptyRow[c.key] = { raw: "", valueType: "string" };
+        }
+        target.rows.push(emptyRow);
+        return next;
+      });
+      setSpreadsheetDirty(true);
+    };
+
     return (
-      <div className="space-y-2 overflow-x-auto rounded-xl border border-border bg-[#171717] p-3">
-        <div className="flex items-center justify-between text-xs text-muted-foreground">
+      <div className="space-y-2 rounded-xl border border-border bg-[#171717] p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
           <span>
-            Sheet: {sheet.name} ({sheet.rows.length} rows x {sheet.columns.length} cols)
+            Sheet: {sheet.name} ({sheet.rows.length} rows x {sheet.columns.length} cols) — edit cells, formulas re-evaluate on save.
           </span>
-          <span>Non-eval safe formula engine</span>
+          <span className="flex items-center gap-2">
+            {spreadsheetDirty && <span className="text-amber-400">Unsaved changes</span>}
+            <button
+              type="button"
+              onClick={addRow}
+              className="rounded-md border border-border px-2 py-1 text-[11px] hover:bg-accent"
+            >
+              + Row
+            </button>
+          </span>
         </div>
-        <table className="w-full border-collapse text-left text-xs">
-          <thead>
-            <tr className="border-b border-border text-muted-foreground">
-              <th className="p-2 font-medium">#</th>
-              {sheet.columns.map((c) => (
-                <th key={c.key} className="p-2 font-medium">
-                  {c.label}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {sheet.rows.slice(0, 25).map((row, idx) => (
-              <tr key={idx} className="border-b border-border/50">
-                <td className="p-2 text-muted-foreground">{idx + 2}</td>
-                {sheet.columns.map((c) => {
-                  const cell = row[c.key];
-                  const val = cell?.computed ?? cell?.raw ?? "";
-                  return (
-                    <td key={c.key} className="p-2 font-mono text-foreground">
-                      <span>{String(val)}</span>
-                      {cell?.formula ? (
-                        <span className="ml-1.5 text-[10px] text-sky-400">({cell.formula})</span>
-                      ) : null}
-                    </td>
-                  );
-                })}
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-left text-xs">
+            <thead>
+              <tr className="border-b border-border text-muted-foreground">
+                <th className="p-1.5 font-medium">#</th>
+                {sheet.columns.map((c) => (
+                  <th key={c.key} className="p-1.5 font-medium">
+                    {c.label}
+                  </th>
+                ))}
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {sheet.rows.slice(0, 50).map((row, idx) => (
+                <tr key={idx} className="border-b border-border/50">
+                  <td className="p-1 text-muted-foreground">{idx + 2}</td>
+                  {sheet.columns.map((c) => {
+                    const cell = row[c.key];
+                    return (
+                      <td key={c.key} className="p-1">
+                        <input
+                          type="text"
+                          defaultValue={String(cell?.raw ?? "")}
+                          onBlur={(e) => {
+                            if (e.target.value !== String(cell?.raw ?? "")) {
+                              editCell(idx, c.key, e.target.value);
+                            }
+                          }}
+                          className="w-24 rounded border border-border/50 bg-transparent px-1.5 py-1 font-mono text-foreground focus:border-sky-400 focus:outline-none"
+                          aria-label={`${c.label} row ${idx + 2}`}
+                        />
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <button
+          type="button"
+          disabled={!spreadsheetDirty || sheetSaving || !activeArtifact}
+          onClick={async () => {
+            if (!activeArtifact || !spreadsheetDraft) return;
+            setSheetSaving(true);
+            await onUpdateArtifact(activeArtifact.id, {
+              structuredData: spreadsheetDraft,
+              changeSummary: "Spreadsheet edit",
+            });
+            setSheetSaving(false);
+            setSpreadsheetDirty(false);
+          }}
+          className="rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-[#171717] disabled:opacity-50"
+        >
+          {sheetSaving ? "Saving..." : "Save Workbook Version"}
+        </button>
       </div>
     );
   };
 
-  const renderPresentationDeck = (pres: PresentationContentModel) => (
-    <div className="grid gap-3 sm:grid-cols-2">
-      {(pres.slides ?? []).map((slide, idx) => (
-        <div key={slide.id} className="rounded-xl border border-border bg-[#171717] p-4 space-y-2">
-          <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-            <span>
-              Slide {idx + 1}: {slide.layout}
-            </span>
-            <span>{pres.theme}</span>
-          </div>
-          <h4 className="text-sm font-semibold text-foreground">{slide.title}</h4>
-          {slide.subtitle ? <p className="text-xs text-muted-foreground">{slide.subtitle}</p> : null}
-          {slide.bullets && slide.bullets.length > 0 ? (
-            <ul className="list-disc pl-4 text-xs text-foreground/90 space-y-1">
-              {slide.bullets.map((b, bIdx) => (
-                <li key={bIdx}>{b}</li>
-              ))}
-            </ul>
-          ) : null}
-          {slide.notes ? (
-            <p className="rounded-lg border border-border/60 bg-[#212121] p-2 text-[11px] text-muted-foreground">
-              Notes: {slide.notes}
-            </p>
-          ) : null}
+  const editableDeck = (pres: PresentationContentModel) => {
+    const updateSlide = (slideIdx: number, patch: Partial<PresentationContentModel["slides"][number]>) => {
+      setDeckDraft((prev) => {
+        if (!prev) return prev;
+        const next = JSON.parse(JSON.stringify(prev)) as PresentationContentModel;
+        next.slides[slideIdx] = { ...next.slides[slideIdx], ...patch };
+        return next;
+      });
+      setDeckDirty(true);
+    };
+    const addSlide = () => {
+      setDeckDraft((prev) => {
+        if (!prev) return prev;
+        const next = JSON.parse(JSON.stringify(prev)) as PresentationContentModel;
+        next.slides.push({ id: `s${next.slides.length + 1}_${Date.now()}`, layout: "text", title: "New Slide", bullets: [] });
+        return next;
+      });
+      setDeckDirty(true);
+    };
+    return (
+      <div className="space-y-3 rounded-xl border border-border bg-[#171717] p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+          <span>
+            {pres.slides.length} slides · theme: {pres.theme} · {pres.slideSize}
+          </span>
+          <span className="flex items-center gap-2">
+            {deckDirty && <span className="text-amber-400">Unsaved changes</span>}
+            <button type="button" onClick={addSlide} className="rounded-md border border-border px-2 py-1 text-[11px] hover:bg-accent">
+              + Slide
+            </button>
+          </span>
         </div>
-      ))}
-    </div>
-  );
+        {(pres.slides ?? []).map((slide, idx) => (
+          <div key={slide.id} className="rounded-lg border border-border/60 bg-[#212121] p-3 space-y-2">
+            <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+              <span>
+                Slide {idx + 1} · {slide.layout}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setDeckDraft((prev) => {
+                    if (!prev) return prev;
+                    const next = JSON.parse(JSON.stringify(prev)) as PresentationContentModel;
+                    next.slides.splice(idx, 1);
+                    return next;
+                  });
+                  setDeckDirty(true);
+                }}
+                className="text-red-400 hover:text-red-300"
+                aria-label={`Remove slide ${idx + 1}`}
+              >
+                Remove
+              </button>
+            </div>
+            <input
+              type="text"
+              value={slide.title}
+              onChange={(e) => updateSlide(idx, { title: e.target.value })}
+              className="w-full rounded-md border border-border bg-transparent px-2 py-1 text-xs font-semibold text-foreground focus:border-sky-400 focus:outline-none"
+              aria-label={`Slide ${idx + 1} title`}
+            />
+            <input
+              type="text"
+              value={slide.subtitle ?? ""}
+              onChange={(e) => updateSlide(idx, { subtitle: e.target.value || undefined })}
+              placeholder="Subtitle (optional)"
+              className="w-full rounded-md border border-border bg-transparent px-2 py-1 text-xs text-muted-foreground focus:border-sky-400 focus:outline-none"
+              aria-label={`Slide ${idx + 1} subtitle`}
+            />
+            <textarea
+              rows={3}
+              value={(slide.bullets ?? []).join("\n")}
+              onChange={(e) =>
+                updateSlide(idx, { bullets: e.target.value.split("\n").filter((b) => b.trim()) })
+              }
+              placeholder="One bullet per line"
+              className="w-full rounded-md border border-border bg-transparent px-2 py-1 text-xs text-foreground focus:border-sky-400 focus:outline-none"
+              aria-label={`Slide ${idx + 1} bullets`}
+            />
+            <input
+              type="text"
+              value={slide.notes ?? ""}
+              onChange={(e) => updateSlide(idx, { notes: e.target.value || undefined })}
+              placeholder="Speaker notes (optional)"
+              className="w-full rounded-md border border-border bg-transparent px-2 py-1 text-[11px] text-muted-foreground focus:border-sky-400 focus:outline-none"
+              aria-label={`Slide ${idx + 1} notes`}
+            />
+          </div>
+        ))}
+        <button
+          type="button"
+          disabled={!deckDirty || deckSaving || !activeArtifact}
+          onClick={async () => {
+            if (!activeArtifact || !deckDraft) return;
+            setDeckSaving(true);
+            await onUpdateArtifact(activeArtifact.id, {
+              structuredData: deckDraft,
+              changeSummary: "Presentation edit",
+            });
+            setDeckSaving(false);
+            setDeckDirty(false);
+          }}
+          className="rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-[#171717] disabled:opacity-50"
+        >
+          {deckSaving ? "Saving..." : "Save Deck Version"}
+        </button>
+      </div>
+    );
+  };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-xs"
-      role="dialog"
-      aria-label="Artifact Studio"
-    >
-      <div className="flex h-full w-full max-w-5xl flex-col border-l border-border bg-[#1b1b1b] text-foreground shadow-2xl">
+    <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
+      <DialogContent
+        className="flex h-[90vh] max-h-[90vh] flex-col overflow-hidden border border-border bg-[#1b1b1b] p-0 text-foreground shadow-2xl sm:max-w-5xl"
+        showCloseButton={false}
+        aria-label="Productivity & Artifact Studio"
+      >
         <div className="flex items-center justify-between border-b border-border px-4 py-3 sm:px-6">
           <div className="flex items-center gap-2.5">
             <FileSpreadsheet className="h-5 w-5 text-sky-400" />
@@ -234,14 +441,6 @@ export function ArtifactStudioDrawer({
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close Artifact Studio"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground"
-          >
-            <X className="h-4 w-4" />
-          </button>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 border-b border-border px-4 py-2 sm:px-6">
@@ -321,14 +520,20 @@ export function ArtifactStudioDrawer({
                   <button
                     type="button"
                     disabled={loading}
-                    onClick={() =>
-                      void onCreateArtifact({
-                        name: newName.trim() || `Untitled ${newType}`,
-                        artifactType: newType,
-                        templateId: selectedTemplateId || undefined,
-                        contentText: newPrompt.trim() || undefined,
-                      })
-                    }
+                    onClick={() => {
+                      void (async () => {
+                        const created = await onCreateArtifact({
+                          name: newName.trim() || `Untitled ${newType}`,
+                          artifactType: newType,
+                          templateId: selectedTemplateId || undefined,
+                          contentText: newPrompt.trim() || undefined,
+                        });
+                        if (created) setTab("editor");
+                        setNewName("");
+                        setNewPrompt("");
+                        setSelectedTemplateId("");
+                      })();
+                    }}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-[#171717] px-3 py-1.5 text-xs font-medium hover:bg-accent"
                   >
                     <Plus className="h-3.5 w-3.5" /> Create Blank
@@ -336,15 +541,21 @@ export function ArtifactStudioDrawer({
                   <button
                     type="button"
                     disabled={loading || !newPrompt.trim()}
-                    onClick={() =>
-                      void onGenerateArtifact({
-                        name: newName.trim() || undefined,
-                        artifactType: newType,
-                        prompt: newPrompt.trim(),
-                        templateId: selectedTemplateId || undefined,
-                        mockMode: false,
-                      })
-                    }
+                    onClick={() => {
+                      void (async () => {
+                        const generated = await onGenerateArtifact({
+                          name: newName.trim() || undefined,
+                          artifactType: newType,
+                          prompt: newPrompt.trim(),
+                          templateId: selectedTemplateId || undefined,
+                          mockMode: false,
+                        });
+                        if (generated) setTab("editor");
+                        setNewName("");
+                        setNewPrompt("");
+                        setSelectedTemplateId("");
+                      })();
+                    }}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-[#171717] disabled:opacity-50"
                   >
                     <Sparkles className="h-3.5 w-3.5" /> AI Generate
@@ -553,13 +764,15 @@ export function ArtifactStudioDrawer({
                     </div>
                   </div>
 
-                  {activeArtifact.artifactType === "SPREADSHEET" && activeArtifact.structuredData
-                    ? renderSpreadsheetGrid(activeArtifact.structuredData as SpreadsheetWorkbookModel)
-                    : null}
+                  {activeArtifact.artifactType === "SPREADSHEET" &&
+                    (spreadsheetDraft ?? activeArtifact.structuredData) &&
+                    editableSpreadsheetGrid(
+                      (spreadsheetDraft ?? activeArtifact.structuredData) as SpreadsheetWorkbookModel
+                    )}
 
-                  {activeArtifact.artifactType === "PRESENTATION" && activeArtifact.structuredData
-                    ? renderPresentationDeck(activeArtifact.structuredData as PresentationContentModel)
-                    : null}
+                  {activeArtifact.artifactType === "PRESENTATION" &&
+                    (deckDraft ?? activeArtifact.structuredData) &&
+                    editableDeck((deckDraft ?? activeArtifact.structuredData) as PresentationContentModel)}
 
                   {activeArtifact.artifactType === "CHART" && activeArtifact.contentText ? (
                     <div
@@ -714,37 +927,183 @@ export function ArtifactStudioDrawer({
                   onChange={(e) => setCsvInput(e.target.value)}
                   className="w-full rounded-lg border border-border bg-[#171717] p-2.5 font-mono text-xs text-foreground"
                 />
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      ["profile", "Profile"],
+                      ["quality", "Quality"],
+                      ["pivot", "Pivot"],
+                      ["correlate", "Correlate"],
+                      ["transform", "Transform"],
+                    ] as const
+                  ).map(([op, label]) => (
+                    <button
+                      key={op}
+                      type="button"
+                      onClick={() => setAnalysisOp(op)}
+                      className={`rounded-md px-2 py-1 text-[11px] ${
+                        analysisOp === op
+                          ? "bg-sky-500 text-white"
+                          : "border border-border text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {(analysisOp === "pivot" || analysisOp === "correlate" || analysisOp === "transform") && (
+                  <div className="grid gap-2 sm:grid-cols-3">
+                    <input
+                      type="text"
+                      value={groupByColumn}
+                      onChange={(e) => setGroupByColumn(e.target.value)}
+                      placeholder="Group / filter column (e.g. Region)"
+                      className="rounded-lg border border-border bg-[#171717] px-2.5 py-1.5 text-xs text-foreground"
+                    />
+                    <input
+                      type="text"
+                      value={valueColumn}
+                      onChange={(e) => setValueColumn(e.target.value)}
+                      placeholder="Value column (e.g. Revenue)"
+                      className="rounded-lg border border-border bg-[#171717] px-2.5 py-1.5 text-xs text-foreground"
+                    />
+                    {analysisOp === "correlate" ? (
+                      <input
+                        type="text"
+                        value={compareColumn}
+                        onChange={(e) => setCompareColumn(e.target.value)}
+                        placeholder="Compare column (e.g. Cost)"
+                        className="rounded-lg border border-border bg-[#171717] px-2.5 py-1.5 text-xs text-foreground"
+                      />
+                    ) : (
+                      <select
+                        value={aggregation}
+                        onChange={(e) => setAggregation(e.target.value as typeof aggregation)}
+                        className="rounded-lg border border-border bg-[#171717] px-2.5 py-1.5 text-xs text-foreground"
+                        aria-label="Aggregation"
+                      >
+                        <option value="sum">sum</option>
+                        <option value="avg">avg</option>
+                        <option value="count">count</option>
+                        <option value="min">min</option>
+                        <option value="max">max</option>
+                      </select>
+                    )}
+                  </div>
+                )}
+                {analysisOp === "transform" && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                      Filter:
+                      <input
+                        type="text"
+                        value={filterColumn}
+                        onChange={(e) => setFilterColumn(e.target.value)}
+                        className="w-24 rounded border border-border bg-[#171717] px-2 py-1 text-xs text-foreground"
+                      />
+                    </label>
+                    <select
+                      value={filterOp}
+                      onChange={(e) => setFilterOp(e.target.value as typeof filterOp)}
+                      className="rounded-lg border border-border bg-[#171717] px-2 py-1 text-xs text-foreground"
+                      aria-label="Filter operator"
+                    >
+                      <option value="eq">equals</option>
+                      <option value="neq">not equals</option>
+                      <option value="contains">contains</option>
+                      <option value="gt">greater than</option>
+                      <option value="lt">less than</option>
+                    </select>
+                    <input
+                      type="text"
+                      value={filterValue}
+                      onChange={(e) => setFilterValue(e.target.value)}
+                      className="rounded-lg border border-border bg-[#171717] px-2 py-1 text-xs text-foreground"
+                    />
+                    <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <input
+                        type="checkbox"
+                        checked={deduplicate}
+                        onChange={(e) => setDeduplicate(e.target.checked)}
+                      />
+                      Deduplicate
+                    </label>
+                  </div>
+                )}
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
+                    disabled={analysisBusy || !csvInput.trim()}
                     onClick={async () => {
+                      setAnalysisBusy(true);
+                      setAnalysisError(null);
                       const out = await onAnalyzeData({
                         csvText: csvInput,
-                        operation: "profile",
+                        operation: analysisOp,
+                        ...(analysisOp === "pivot" || analysisOp === "transform"
+                          ? { groupByColumn: groupByColumn.trim() || undefined, valueColumn: valueColumn.trim() || undefined, aggregation }
+                          : {}),
+                        ...(analysisOp === "correlate"
+                          ? { valueColumn: valueColumn.trim() || undefined, compareColumn: compareColumn.trim() || undefined }
+                          : {}),
+                        ...(analysisOp === "transform"
+                          ? {
+                              filterColumn: filterColumn.trim() || undefined,
+                              filterOp,
+                              filterValue: filterValue.trim() || undefined,
+                              deduplicate,
+                            }
+                          : {}),
                         persistAsArtifact: false,
                       });
+                      setAnalysisBusy(false);
+                      if (!out) {
+                        setAnalysisError("Analysis failed. Check the CSV header and column names above.");
+                      }
                       setAnalysisOutput(out);
                     }}
-                    className="rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-[#171717]"
+                    className="rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-[#171717] disabled:opacity-50"
                   >
-                    Run Statistical Profile
+                    {analysisBusy ? "Running..." : `Run ${analysisOp}`}
                   </button>
                   <button
                     type="button"
+                    disabled={analysisBusy || !csvInput.trim()}
                     onClick={async () => {
+                      setAnalysisBusy(true);
+                      setAnalysisError(null);
                       const out = await onAnalyzeData({
                         csvText: csvInput,
-                        operation: "profile",
+                        operation: analysisOp,
+                        ...(analysisOp === "pivot" || analysisOp === "transform"
+                          ? { groupByColumn: groupByColumn.trim() || undefined, valueColumn: valueColumn.trim() || undefined, aggregation }
+                          : {}),
+                        ...(analysisOp === "correlate"
+                          ? { valueColumn: valueColumn.trim() || undefined, compareColumn: compareColumn.trim() || undefined }
+                          : {}),
+                        ...(analysisOp === "transform"
+                          ? {
+                              filterColumn: filterColumn.trim() || undefined,
+                              filterOp,
+                              filterValue: filterValue.trim() || undefined,
+                              deduplicate,
+                            }
+                          : {}),
                         persistAsArtifact: true,
-                        artifactName: "Analyzed Dataset Snapshot",
+                        artifactName: `${analysisOp} Result`,
                       });
+                      setAnalysisBusy(false);
+                      if (!out) {
+                        setAnalysisError("Analysis failed. Check the CSV header and column names above.");
+                      }
                       setAnalysisOutput(out);
                     }}
-                    className="rounded-lg border border-border px-3 py-1.5 text-xs hover:bg-accent"
+                    className="rounded-lg border border-border px-3 py-1.5 text-xs hover:bg-accent disabled:opacity-50"
                   >
-                    Profile &amp; Save Dataset Artifact
+                    Run &amp; Save Dataset Artifact
                   </button>
                 </div>
+                {analysisError && <p className="text-xs text-red-400">{analysisError}</p>}
                 {analysisOutput && (
                   <pre className="max-h-56 overflow-auto rounded-lg border border-border bg-[#171717] p-3 text-[11px] text-foreground">
                     {JSON.stringify(analysisOutput, null, 2)}
@@ -795,9 +1154,21 @@ export function ArtifactStudioDrawer({
                 </div>
                 <button
                   type="button"
+                  disabled={chartBusy}
                   onClick={async () => {
                     const labels = chartLabels.split(",").map((s) => s.trim()).filter(Boolean);
-                    const values = chartValues.split(",").map((v) => Number(v.trim()) || 0);
+                    const rawValues = chartValues.split(",").map((v) => v.trim()).filter(Boolean);
+                    const values = rawValues.map((v) => Number(v));
+                    if (labels.length === 0 || rawValues.length === 0 || values.some((v) => !Number.isFinite(v))) {
+                      setChartError("Enter at least one label and numeric values only.");
+                      return;
+                    }
+                    if (labels.length !== values.length) {
+                      setChartError(`Label count (${labels.length}) must match value count (${values.length}).`);
+                      return;
+                    }
+                    setChartBusy(true);
+                    setChartError(null);
                     const res = await onGenerateChart(
                       {
                         chartType,
@@ -807,12 +1178,18 @@ export function ArtifactStudioDrawer({
                       },
                       true
                     );
-                    if (res?.svg) setChartSvg(res.svg);
+                    setChartBusy(false);
+                    if (!res?.svg) {
+                      setChartError("Chart generation failed. Check the values and try again.");
+                    } else {
+                      setChartSvg(res.svg);
+                    }
                   }}
-                  className="rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-[#171717]"
+                  className="rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-[#171717] disabled:opacity-50"
                 >
-                  Generate Chart &amp; Save Artifact
+                  {chartBusy ? "Generating..." : "Generate Chart & Save Artifact"}
                 </button>
+                {chartError && <p className="text-xs text-red-400">{chartError}</p>}
                 {chartSvg && (
                   <div
                     className="rounded-xl border border-border bg-[#171717] p-3"
@@ -855,7 +1232,7 @@ export function ArtifactStudioDrawer({
             </div>
           )}
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -14,8 +14,8 @@ import {
   Server,
   ShieldCheck,
   Trash2,
-  X,
 } from "lucide-react";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
 import type {
   ConnectorCatalogEntry,
   ConnectorInstanceRecord,
@@ -169,8 +169,6 @@ export function IntegrationsHubDrawer({
   const [mcpAuthType, setMcpAuthType] = useState<"none" | "bearer" | "api_key_header">("none");
   const [mcpCredential, setMcpCredential] = useState("");
 
-  if (!open) return null;
-
   const filteredCatalog = pluginCatalog.filter((p) => {
     const matchesCat = pluginCategory === "all" || p.category === pluginCategory;
     const q = pluginSearch.trim().toLowerCase();
@@ -192,13 +190,12 @@ export function IntegrationsHubDrawer({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-xs"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Integrations, Plugins, MCP and Connectors"
-    >
-      <div className="flex h-full w-full max-w-4xl flex-col border-l border-border bg-background text-foreground shadow-2xl">
+    <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
+      <DialogContent
+        className="flex h-[90vh] max-h-[90vh] flex-col overflow-hidden border border-border bg-background p-0 text-foreground shadow-2xl sm:max-w-4xl"
+        showCloseButton={false}
+        aria-label="Integrations Center"
+      >
         <div className="flex items-center justify-between border-b border-border px-5 py-4">
           <div>
             <h2 className="text-lg font-semibold">Integrations Center</h2>
@@ -216,14 +213,6 @@ export function IntegrationsHubDrawer({
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
               <span>Refresh</span>
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close integrations"
-              className="rounded-lg p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-            >
-              <X className="h-4 w-4" />
             </button>
           </div>
         </div>
@@ -1008,7 +997,7 @@ export function IntegrationsHubDrawer({
             </>
           )}
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

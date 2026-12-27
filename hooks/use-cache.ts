@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import type { ResearchResult, SearchMode, WorkflowMode } from "@/lib/engine/types";
 
 const CACHE_PREFIX = "resagent_cache_";
@@ -201,17 +201,34 @@ export function useResearchCache() {
     }
   }, []);
 
-  return {
-    getCached,
-    getCachedByKey,
-    setCached,
-    getHistory,
-    deleteHistoryItem,
-    clearHistory,
-    saveActiveRun,
-    getActiveRun,
-    clearActiveRun,
-  };
+  // All callbacks above are useCallback with stable deps, so memoize the
+  // return object. Returning a fresh object every render invalidated every
+  // downstream useCallback/useEffect that listed `cache` in its deps,
+  // causing infinite refresh loops.
+  return useMemo(
+    () => ({
+      getCached,
+      getCachedByKey,
+      setCached,
+      getHistory,
+      deleteHistoryItem,
+      clearHistory,
+      saveActiveRun,
+      getActiveRun,
+      clearActiveRun,
+    }),
+    [
+      getCached,
+      getCachedByKey,
+      setCached,
+      getHistory,
+      deleteHistoryItem,
+      clearHistory,
+      saveActiveRun,
+      getActiveRun,
+      clearActiveRun,
+    ]
+  );
 }
 
 function addToHistory(

@@ -19,6 +19,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
 import type { AgentExecutionRecord, AgentRecord, AgentVersionRecord } from "@/lib/core/agents";
 import type { SkillRecord } from "@/lib/core/skills";
 import type { ToolApprovalRecord, ToolMetadata } from "@/lib/core/tools";
@@ -135,8 +136,6 @@ export function AgentsStudioDrawer({
   const [playgroundMockMode, setPlaygroundMockMode] = useState(true);
   const [lastPlayResult, setLastPlayResult] = useState<AgentExecutionRecord | null>(null);
 
-  if (!open) return null;
-
   const filteredAgents = agents.filter(
     (a) =>
       !searchQuery.trim() ||
@@ -249,25 +248,17 @@ export function AgentsStudioDrawer({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-label="Agents, Skills, Tools and Workflows Studio"
-      className="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-[1px]"
-    >
-      <div className="flex h-full w-full max-w-3xl flex-col border-l border-border bg-background text-foreground shadow-2xl">
+    <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
+      <DialogContent
+        className="flex h-[90vh] max-h-[90vh] flex-col overflow-hidden border border-border bg-background p-0 text-foreground shadow-2xl sm:max-w-3xl"
+        showCloseButton={false}
+        aria-label="Agents, Skills, Tools and Workflows Studio"
+      >
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
           <div className="flex items-center gap-2">
             <Bot className="h-4 w-4 text-primary" />
             <h2 className="text-sm font-semibold">Agents, Skills, Tools & Workflows</h2>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close studio"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground"
-          >
-            <X className="h-4 w-4" />
-          </button>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2">
@@ -895,7 +886,7 @@ export function AgentsStudioDrawer({
             </div>
           )}
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

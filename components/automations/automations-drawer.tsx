@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Bell, Clock, Pause, Play, Plus, Trash2, X } from "lucide-react";
+import { Bell, Clock, Pause, Play, Plus, Trash2 } from "lucide-react";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
 import type {
   AutomationRecord,
   AutomationRunRecord,
@@ -55,8 +56,6 @@ export function AutomationsDrawer({
   const [targetTopic, setTargetTopic] = useState("");
   const [maxRunsPerDay, setMaxRunsPerDay] = useState(5);
 
-  if (!open) return null;
-
   const handleCreate = async () => {
     if (!name.trim()) return;
     await onCreateAutomation({
@@ -97,12 +96,12 @@ export function AutomationsDrawer({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-xs"
-      role="dialog"
-      aria-label="Automations & Notifications Settings"
-    >
-      <div className="flex h-full w-full max-w-4xl flex-col border-l border-border bg-[#1b1b1b] text-foreground shadow-2xl">
+    <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
+      <DialogContent
+        className="flex h-[90vh] max-h-[90vh] flex-col overflow-hidden border border-border bg-[#1b1b1b] p-0 text-foreground shadow-2xl sm:max-w-4xl"
+        showCloseButton={false}
+        aria-label="Scheduled Automations & Delivery Policy"
+      >
         <div className="flex items-center justify-between border-b border-border px-4 py-3 sm:px-6">
           <div className="flex items-center gap-2.5">
             <Clock className="h-5 w-5 text-emerald-400" />
@@ -115,14 +114,6 @@ export function AutomationsDrawer({
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close Automations"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground"
-          >
-            <X className="h-4 w-4" />
-          </button>
         </div>
 
         <div className="flex gap-1.5 border-b border-border px-4 py-2 sm:px-6">
@@ -357,7 +348,7 @@ export function AutomationsDrawer({
             </div>
           )}
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 }

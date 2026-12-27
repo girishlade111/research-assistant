@@ -45,13 +45,17 @@ export function useIntegrationsPlatform(options: {
   const [selectedMcpToolIds, setSelectedMcpToolIds] = useState<string[]>([]);
   const [privacyAcknowledged, setPrivacyAcknowledged] = useState(false);
 
+  // Depend on the primitive callback, not the `options` object. Callers pass
+  // a fresh options object every render, which made handleStatus (and then
+  // refreshAll, and then the mount useEffect) refire in an infinite loop.
+  const { onAuthRequired } = options;
   const handleStatus = useCallback(
     (res: Response) => {
       if (res.status === 401) {
-        options.onAuthRequired?.();
+        onAuthRequired?.();
       }
     },
-    [options]
+    [onAuthRequired]
   );
 
   const refreshAll = useCallback(async () => {
